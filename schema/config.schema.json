@@ -95,7 +95,10 @@
       "additionalProperties": false,
       "properties": {
         "minIntervalMs": { "type": "integer", "minimum": 0 },
-        "maxBatch": { "type": "integer", "minimum": 1 }
+        "maxBatch": { "type": "integer", "minimum": 1 },
+        "maxTorrentBytes": { "type": "integer", "minimum": 0 },
+        "maxContentBytes": { "type": "integer", "minimum": 0 },
+        "requirePrivate": { "type": "boolean" }
       }
     },
     "http": {

@@ -109,7 +109,14 @@ export function normalizeConfig(raw, { file } = {}) {
       width: 1920,
       ...(raw.media ?? {}),
     },
-    limits: { minIntervalMs: 60000, maxBatch: 5, ...(raw.limits ?? {}) },
+    limits: {
+      minIntervalMs: 60000,
+      maxBatch: 5,
+      maxTorrentBytes: 10 * 1024 * 1024,
+      maxContentBytes: 0,
+      requirePrivate: true,
+      ...(raw.limits ?? {}),
+    },
     http: {
       timeoutMs: 30000,
       retries: 2,
@@ -221,6 +228,13 @@ export function validateConfig(config, { errors = [], warnings = [] } = {}) {
   else {
     if (!Number.isFinite(limits.minIntervalMs) || limits.minIntervalMs < 0) errors.push('limits.minIntervalMs 必须 >= 0');
     if (!Number.isInteger(limits.maxBatch) || limits.maxBatch < 1) errors.push('limits.maxBatch 必须是 >= 1 的整数');
+    if (!Number.isInteger(limits.maxTorrentBytes) || limits.maxTorrentBytes < 0) {
+      errors.push('limits.maxTorrentBytes 必须是 >= 0 的整数（0 = 不限制）');
+    }
+    if (!Number.isInteger(limits.maxContentBytes) || limits.maxContentBytes < 0) {
+      errors.push('limits.maxContentBytes 必须是 >= 0 的整数（0 = 不限制）');
+    }
+    if (typeof limits.requirePrivate !== 'boolean') errors.push('limits.requirePrivate 必须是布尔值');
   }
 
   const http = config.http;

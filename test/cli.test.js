@@ -1,9 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { fileURLToPath } from 'node:url';
+import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { main } from '../src/cli/index.js';
 import { withTempDir } from '../test-support/tmp.js';
+import { makeTorrent } from '../test-support/torrent.js';
 
 const EXAMPLE = fileURLToPath(new URL('../config.example.json', import.meta.url));
 
@@ -70,5 +72,111 @@ test('找不到配置时退出码为 2', async () => {
     });
     assert.equal(code, 2);
     assert.ok(stderr.text().includes('找不到配置文件'));
+  });
+});
+
+test('plan 在内容超限时返回退出码 2，且不联网', async () => {
+  await withTempDir(async (dir) => {
+    const configFile = join(dir, 'config.json');
+    const torrentFile = join(dir, 'x.torrent');
+    const metaFile = join(dir, 'meta.json');
+    await writeFile(
+      configFile,
+      JSON.stringify({
+        version: 1,
+        workDir: dir,
+        secretsDir: join(dir, 'secrets'),
+        sites: {
+          'my-site': {
+            profile: 'reelcore.example',
+            baseUrl: 'https://www.example.com',
+            auth: { type: 'none' },
+          },
+        },
+        downloaders: {
+          default: {
+            type: 'qbittorrent',
+            baseUrl: 'http://127.0.0.1:8080',
+            secret: 'qb',
+            savepath: '/data/media',
+          },
+        },
+        limits: { maxTorrentBytes: 1024 * 1024, maxContentBytes: 100, requirePrivate: true },
+      }),
+    );
+    await writeFile(torrentFile, makeTorrent({ totalSize: 2000 }));
+    await writeFile(
+      metaFile,
+      JSON.stringify({
+        mediaId: 'rc1',
+        releaseName: 'Test',
+        mediaInfo: 'General',
+        screenshots: ['1', '2', '3'],
+      }),
+    );
+
+    const stdout = capture();
+    const stderr = capture();
+    const code = await main(
+      ['plan', '--site', 'my-site', '--torrent', torrentFile, '--meta', metaFile, '--config', configFile],
+      { stdout: stdout.stream, stderr: stderr.stream },
+    );
+    assert.equal(code, 2);
+    const data = JSON.parse(stdout.text());
+    assert.equal(data.ok, false);
+    assert.ok(JSON.stringify(data).includes('单种上限'));
+  });
+});
+
+test('publish 未加 --yes 时只 dry-run，退出码 3', async () => {
+  await withTempDir(async (dir) => {
+    const configFile = join(dir, 'config.json');
+    const torrentFile = join(dir, 'x.torrent');
+    const metaFile = join(dir, 'meta.json');
+    await writeFile(
+      configFile,
+      JSON.stringify({
+        version: 1,
+        workDir: dir,
+        secretsDir: join(dir, 'secrets'),
+        sites: {
+          'my-site': {
+            profile: 'reelcore.example',
+            baseUrl: 'https://www.example.com',
+            auth: { type: 'none' },
+          },
+        },
+        downloaders: {
+          default: {
+            type: 'qbittorrent',
+            baseUrl: 'http://127.0.0.1:8080',
+            secret: 'qb',
+            savepath: '/data/media',
+          },
+        },
+        limits: { maxTorrentBytes: 1024 * 1024, maxContentBytes: 5000, requirePrivate: true },
+      }),
+    );
+    await writeFile(torrentFile, makeTorrent({ totalSize: 2000 }));
+    await writeFile(
+      metaFile,
+      JSON.stringify({
+        mediaId: 'rc1',
+        releaseName: 'Test',
+        mediaInfo: 'General',
+        screenshots: ['1', '2', '3'],
+      }),
+    );
+
+    const stdout = capture();
+    const stderr = capture();
+    const code = await main(
+      ['publish', '--site', 'my-site', '--torrent', torrentFile, '--meta', metaFile, '--config', configFile],
+      { stdout: stdout.stream, stderr: stderr.stream },
+    );
+    assert.equal(code, 3);
+    const data = JSON.parse(stdout.text());
+    assert.equal(data.dryRun, true);
+    assert.match(data.note, /未加 --yes/);
   });
 });

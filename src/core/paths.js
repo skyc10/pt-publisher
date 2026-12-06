@@ -30,6 +30,18 @@ export function resolveFrom(base, input) {
   return isAbsolute(value) ? resolve(value) : resolve(base, value);
 }
 
+/** workDir：配置优先，否则 XDG data；相对路径按 base 解析。 */
+export function resolveWorkDir(config, { base = process.cwd() } = {}) {
+  const raw = typeof config?.workDir === 'string' ? config.workDir.trim() : '';
+  if (!raw) return defaultWorkDir();
+  const value = expandHome(raw);
+  return isAbsolute(value) ? resolve(value) : resolve(base, value);
+}
+
+export function ledgerFile(workDir) {
+  return join(workDir, 'submitted.json');
+}
+
 /** child 是否等于 parent 或位于 parent 之下；纯词法判断，不解析符号链接。 */
 export function isPathInside(child, parent) {
   const c = resolve(child);

@@ -77,6 +77,24 @@ export function createReelCore(profile, siteConfig = {}) {
       return ctx;
     },
 
+    /** doctor 用：只发一个轻量只读 GET，验证 API Key 与 API 域名。 */
+    async probe(ctx) {
+      requireApiKey(ctx);
+      const template = ctx.profile.endpoints.media ?? '/api/v1/media?q={q}';
+      const url = joinEndpoint(ctx.apiBaseUrl, template.replace('{q}', 'test'));
+      const response = await ctx.request(url, {
+        headers: authHeaders(ctx),
+        timeoutMs: 8000,
+        retries: 0,
+        logger: ctx.logger,
+      });
+      if (response.status === 200) return { ok: true, status: 200, detail: 'HTTP 200' };
+      if (response.status === 403) {
+        return { ok: false, status: 403, detail: 'API Key 可能缺少 read scope' };
+      }
+      return { ok: false, status: response.status, detail: `HTTP ${response.status}` };
+    },
+
     async plan(input, ctx) {
       const meta = input.meta ?? {};
       const missing = [];

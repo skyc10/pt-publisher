@@ -1,6 +1,6 @@
 import { HttpError, PtError } from '../core/errors.js';
 import { redact } from '../core/redact.js';
-import { atomicWrite } from '../core/paths.js';
+import { saveDebugPage } from '../core/debug.js';
 import { formatSize, publicTorrent } from '../core/torrent.js';
 import {
   escapeRegExp,
@@ -322,11 +322,12 @@ function endpoint(baseUrl, template) {
 }
 
 async function writeDebugPage(ctx, html) {
-  if (!ctx.debug || !ctx.workDir) return;
+  if (!ctx.workDir) return undefined;
   try {
-    await atomicWrite(`${ctx.workDir}/last-error-${ctx.siteId}.html`, redact(html));
+    return await saveDebugPage({ workDir: ctx.workDir, siteId: ctx.siteId, html });
   } catch {
     // 调试落盘失败不影响主错误
+    return undefined;
   }
 }
 
@@ -420,11 +421,13 @@ async function submitUpload({ input, ctx }) {
     /download\.php\?id=(\d+)/.exec(response.text) ??
     /details\.php\?id=(\d+)/.exec(response.text);
   if (!idMatch) {
-    await writeDebugPage(ctx, response.text);
-    throw new HttpError(`NexusPHP 发布失败：HTTP ${response.status}，页面提示：${extractError(response.text)}`, {
+    const debugFile = await writeDebugPage(ctx, response.text);
+    const error = new HttpError(`NexusPHP 发布失败：HTTP ${response.status}，页面提示：${extractError(response.text)}`, {
       status: response.status,
       url: response.url,
     });
+    error.debugFile = debugFile;
+    throw error;
   }
 
   return {
@@ -496,11 +499,13 @@ async function submitOffer({ input, ctx }) {
     /\?id=(\d+)(?:&|&amp;)(?:vote|offer_vote)/.exec(response.text);
   const isDetail = /候选详情/.test(response.text.slice(0, 600));
   if (!idMatch && !isDetail) {
-    await writeDebugPage(ctx, response.text);
-    throw new HttpError(`NexusPHP 候选提交失败：HTTP ${response.status}，页面提示：${extractError(response.text)}`, {
+    const debugFile = await writeDebugPage(ctx, response.text);
+    const error = new HttpError(`NexusPHP 候选提交失败：HTTP ${response.status}，页面提示：${extractError(response.text)}`, {
       status: response.status,
       url: response.url,
     });
+    error.debugFile = debugFile;
+    throw error;
   }
 
   return {
@@ -528,6 +533,25 @@ export function createNexusPhp(profile, siteConfig = {}) {
       const template = isOffer ? ctx.profile.endpoints.offerForm : ctx.profile.endpoints.form;
       ctx.fetchForm = () => fetchPage(ctx, template, isOffer ? parseOfferForm : parseUploadForm);
       return ctx;
+    },
+
+    /** doctor 用：只发一个轻量 GET，判断 Cookie 是否还有效。 */
+    async probe(ctx) {
+      const template = isOffer
+        ? ctx.profile.endpoints.offerForm
+        : (ctx.profile.endpoints.search ?? ctx.profile.endpoints.form);
+      const url = endpoint(ctx.baseUrl, template.replace('{q}', 'test'));
+      const headers = { 'User-Agent': UA };
+      if (ctx.cookie) headers.Cookie = ctx.cookie;
+      const response = await ctx.request(url, { headers, timeoutMs: 8000, retries: 0, logger: ctx.logger });
+      const body = String(response.text ?? '');
+      if (response.status !== 200) {
+        return { ok: false, status: response.status, detail: `HTTP ${response.status}` };
+      }
+      const loginPage =
+        /takelogin\.php|name=["']username["']|登录/.test(body.slice(0, 3000)) && !/torrents\.php/.test(body);
+      if (loginPage) return { ok: false, status: response.status, detail: '返回登录页，Cookie 可能已失效' };
+      return { ok: true, status: response.status, detail: 'HTTP 200' };
     },
 
     async plan(input, ctx) {

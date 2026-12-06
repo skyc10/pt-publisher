@@ -80,3 +80,13 @@ test('找不到配置时抛 ConfigError', async () => {
     await assert.rejects(() => loadConfig({ cwd: join(dir, 'missing'), env: {} }), ConfigError);
   });
 });
+
+test('limits 非法值会报错', () => {
+  const badBytes = structuredClone(EXAMPLE);
+  badBytes.limits.maxTorrentBytes = -1;
+  assert.ok(normalizeConfig(badBytes).errors.some((item) => item.includes('maxTorrentBytes')));
+
+  const badPrivate = structuredClone(EXAMPLE);
+  badPrivate.limits.requirePrivate = 'yes';
+  assert.ok(normalizeConfig(badPrivate).errors.some((item) => item.includes('requirePrivate')));
+});

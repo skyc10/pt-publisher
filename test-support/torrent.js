@@ -21,13 +21,14 @@ export function makeTorrent({
   name = 'Test.Release.2024',
   totalSize = 1000,
   fileCount = 1,
+  privateFlag = 1,
   announce = 'https://tracker.example.com/announce?passkey=abc1234567890',
 } = {}) {
   const info = {
     name,
     'piece length': 262144,
     pieces: Buffer.alloc(20),
-    private: 1,
+    private: privateFlag,
   };
 
   if (fileCount <= 1) {

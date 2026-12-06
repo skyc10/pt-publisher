@@ -46,6 +46,7 @@ export function normalizeProfile(raw, { source } = {}) {
     enums: { ...(raw.enums ?? {}) },
     search: { ...(raw.search ?? {}) },
     options: { ...(raw.options ?? {}) },
+    limits: { ...(raw.limits ?? {}) },
     source,
   };
 }
@@ -103,6 +104,20 @@ export function validateProfile(profile, { source } = {}) {
   }
 
   if (profile.enums !== undefined && !isObject(profile.enums)) errors.push(`${label}: enums 必须是对象`);
+
+  if (profile.limits !== undefined) {
+    if (!isObject(profile.limits)) errors.push(`${label}: limits 必须是对象`);
+    else {
+      for (const key of ['maxTorrentBytes', 'maxContentBytes']) {
+        if (profile.limits[key] !== undefined && (!Number.isInteger(profile.limits[key]) || profile.limits[key] < 0)) {
+          errors.push(`${label}: limits.${key} 必须是 >= 0 的整数`);
+        }
+      }
+      if (profile.limits.requirePrivate !== undefined && typeof profile.limits.requirePrivate !== 'boolean') {
+        errors.push(`${label}: limits.requirePrivate 必须是布尔值`);
+      }
+    }
+  }
 
   return { errors, warnings };
 }

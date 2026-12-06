@@ -4,7 +4,7 @@
 
 目标是把发种从「每次写脚本」变成一条可重复的命令；站点通过 **driver + profile** 接入，不把任何一家 PT 站写死。CLI 与 DSH 插件共用同一套核心。
 
-> 当前版本：**v0.1 骨架**。已完成配置系统、secrets、站点 profile/driver 抽象、脱敏与 HTTP 安全策略；`doctor` / `plan` / `publish` / qB 回种会在 P0 后续步骤接入（见文末路线图）。
+> 当前版本：**v0.1（P0 进行中）**。已完成配置系统、secrets、driver/profile 抽象、脱敏与 HTTP 安全策略、`doctor`、`plan` / `publish` 单机闭环与 qB `skip_checking` 回种；`make` / `prepare` / DSH 插件壳待接入（见文末路线图）。
 >
 > License：MIT。包名 `@yourname/pt-publisher` 是占位 scope，发布 npm 前再改；当前 `private: true` 防止误发布。
 
@@ -23,7 +23,10 @@
 | HTTP：POST 默认不重试、GET 重试、超时 | ✅ |
 | bencode 深度/大小限制、torrent 解析/文件清单比对 | ✅ |
 | 本地台账（原子写、损坏告警、导出） | ✅ |
-| `doctor` / `plan` / `publish` / qB 回种 / DSH 插件壳 | ⏳ P0 下一步 |
+| `limits` 强制（`.torrent` 大小 / 单种内容 / `private=1`） | ✅ |
+| `doctor` 轻量自检（Node / 配置 / 凭据 / workDir / 工具链 / qB / 站点） | ✅ |
+| `plan` / `publish` 单机闭环 + qB `skip_checking` 回种 | ✅ |
+| `make` / `prepare`（制种 + 截图 + 图床） / DSH 插件壳 | ⏳ P0 下一步 |
 
 ---
 
@@ -100,6 +103,60 @@ my-site  nexusphp  search,download,upload  https://pt.example.com
 
 `config check` 只校验结构，不联网、不读取凭据；`sites list` 会加载 profile，但不会读取 secrets。
 
+### 2.4 doctor：轻量只读自检
+
+```bash
+pt-publisher doctor
+pt-publisher doctor --json
+```
+
+检查项：
+
+| 检查 | 方式 | 不通过时 |
+|---|---|---|
+| Node.js | `process.version` | 要求 >= 20 |
+| 配置 | `config check` 同一套校验 | 缺字段 / 类型错 |
+| 凭据 | 只检查存在性、0600 权限、来源（file/env） | 缺文件、权限过宽（warn） |
+| workDir | 写一个临时探针再删除 | EROFS / EACCES |
+| 工具链 | `mktorrent -h`、`ffmpeg -version`、`ffprobe -version`、`mediainfo --Version` | 未安装 |
+| qB | 登录 + `GET /api/v2/app/version` | 401 / 隧道 / Host 头 |
+| 站点 | driver `probe()`：一个轻量只读 GET | Cookie 过期 / API Key 无 read scope |
+
+`doctor` 不会加种、不会发种、不会输出 Cookie / API Key / passkey / qB 密码；所有 detail 都先过 `redact()`。
+
+### 2.5 plan / publish：单机闭环
+
+```bash
+# 1) 只读预检：策略 + 站点表单 + 请求序列
+pt-publisher plan --site my-site --torrent ./x.torrent --meta ./meta.json
+
+# 2) 默认 dry-run：只 plan，退出码 3
+pt-publisher publish --site my-site --torrent ./x.torrent --meta ./meta.json
+
+# 3) 真正提交 + 回种
+pt-publisher publish --site my-site --torrent ./x.torrent --meta ./meta.json --yes
+
+# 可选
+--no-seed                 # 只发布，不下载重签种/不加 qB
+--savepath /data/media    # 覆盖 qB savepath
+--downloader default      # 指定下载器
+--seed-timeout 60000      # 等做种超时（毫秒）
+```
+
+`plan` / `publish` 在提交前会强制检查：
+
+- `.torrent` 文件字节数 ≤ `limits.maxTorrentBytes`；
+- 种子内容总字节数 ≤ `limits.maxContentBytes`（0 = 不限制）；
+- `limits.requirePrivate=true` 时，种子必须 `private=1`。
+
+任一不满足会直接返回 `ok:false`，不会进入站点提交。`publish --yes` 成功后：
+
+1. 调站点 `submit` 拿 `torrentId`；
+2. 下载站点重签 `.torrent`；
+3. qB `torrents/add` 带 `skip_checking=true`；
+4. 等 `progress=1` 且 `uploading/stalledUP`（带 settle 二次确认）；
+5. 写本地台账 `workDir/submitted.json`。
+
 ---
 
 ## 3. 配置说明
@@ -141,7 +198,13 @@ my-site  nexusphp  search,download,upload  https://pt.example.com
     "screenshots": 3,
     "width": 1920
   },
-  "limits": { "minIntervalMs": 60000, "maxBatch": 5 },
+  "limits": {
+    "minIntervalMs": 60000,
+    "maxBatch": 5,
+    "maxTorrentBytes": 10485760,
+    "maxContentBytes": 107374182400,
+    "requirePrivate": true
+  },
   "http": { "timeoutMs": 30000, "retries": 2, "retryOnPost": false },
   "logging": { "level": "info" }
 }
@@ -159,7 +222,11 @@ my-site  nexusphp  search,download,upload  https://pt.example.com
 | `sites.<id>.auth` | `cookie` / `api-key` / `none`，`secret` 是逻辑名 |
 | `downloaders.<id>.savepath` | qB 的保存路径（qB 容器内路径） |
 | `imageHost.type` | `none`（默认，手填外链）或 `lsky` |
-| `limits.minIntervalMs` | 站点之间的最小间隔（后续 flow 强制执行） |
+| `limits.maxTorrentBytes` | `.torrent` 文件字节上限；默认 10 MiB，0 = 不限制 |
+| `limits.maxContentBytes` | 单种内容总字节上限；示例 100 GiB，0 = 不限制 |
+| `limits.requirePrivate` | 必须 `private=1`；默认 `true` |
+| `limits.minIntervalMs` | 批量 flow 的站点间隔（P0 单站命令不涉及） |
+| `limits.maxBatch` | 批量 flow 的单次站点数上限（P0 单站命令不涉及） |
 | `http.retryOnPost` | 默认 `false`；非幂等 POST 不自动重试 |
 | `logging.level` | `error` / `warn` / `info` / `debug` |
 
@@ -184,7 +251,8 @@ my-site  nexusphp  search,download,upload  https://pt.example.com
 - `form.quality`：`medium_sel[{mode}]`、`codec_sel[{mode}]`…；
 - `form.tags`：`tags[{mode}][]`；
 - `enums`：把日常写法归一化成站点文字（如 `2160p → 4K`、`DDP 5.1 → DD/AC3`、`x265 → H.265(HEVC)`）；
-- 隐藏字段（`form_token` / `csrf_token` / `takeupload`）由 driver 自动回放，不需要逐站写代码。
+- 隐藏字段（`form_token` / `csrf_token` / `takeupload`）由 driver 自动回放，不需要逐站写代码；
+- `limits`：可选，覆盖 `config.limits`（例如某站单种上限更低时）。
 
 ### 4.2 新增一个同类站
 
@@ -214,6 +282,8 @@ my-site  nexusphp  search,download,upload  https://pt.example.com
 - **POST 默认不重试**：避免「服务端已写入、客户端超时重试」导致重复发种；确需重试必须显式 `retryOnPost: true`。
 - **`*.torrent` 永不入库**：`.gitignore` 已加入；`.torrent` 的 announce 带 passkey。
 - **`publicTorrent()`**：`plan` 输出会剔除 `announce` / `announce-list`，避免 passkey 回显。
+- **错误页脱敏落盘**：NexusPHP 提交失败时写 `workDir/debug/<site>-error-<timestamp>.html`，内容先过 `redact()`；不会落到进程 CWD。
+- **`doctor` 只读**：qB 只做 login + `app/version`；站点只发一个 `probe()` GET；输出不含任何凭据值。
 - **路径与名称校验**：secret/profile 逻辑名只允许 `[A-Za-z0-9._-]`；后续 relay 的路径守卫会拒绝 `..` 穿越。
 - **bencode 限制**：默认 `maxDepth=64`、`maxBytes=64 MiB`，避免恶意种子打爆栈。
 - **不做验证码/风控绕过**：遇到人机验证应停下，由用户处理。
@@ -229,9 +299,11 @@ bin/
   pt-publisher.js          # CLI 入口
 src/
   cli/                     # 命令解析与输出
-  core/                    # config / secrets / paths / redact / http / torrent / ledger / match
+  core/                    # config / secrets / paths / redact / http / torrent / ledger / match / policy / debug
   drivers/                 # profile 加载 + reelcore / nexusphp 驱动 + 站点上下文
-  app/                     # flow / publish / seed（P0 下一步）
+  downloaders/             # qBittorrent 客户端与下载器工厂
+  app/                     # site.js：plan / publish 单机闭环
+  doctor.js                # 轻量只读自检
   plugin/                  # DSH 插件壳（P0 下一步）
 profiles/                  # 通用示例 profile（不含真实站点）
 schema/                    # config JSON Schema
@@ -259,9 +331,14 @@ npm run check     # 用 config.example.json 跑一次 config check
 - NexusPHP 表单解析、枚举归一化、multipart 字段、搜索结果、错误页；
 - ReelCore plan/submit 三步、status 投影、搜索映射、重签种下载；
 - torrent 解析/文件清单/大小窗口/bencode 深度限制；
+- `limits` 策略：`.torrent` 大小、单种内容、`private=1`、profile 覆盖；
 - 台账原子写/损坏告警/导出/查重；
 - HTTP POST 不重试、GET 重试；
-- CLI `--version` / `config check` / `sites list` / 退出码。
+- qBittorrent 登录/版本/`skip_checking` 加种/`waitForSeeding`；
+- `publishSite`：dry-run、submit → 下载重签种 → qB 回种 → 台账；
+- `doctor`：全部通过时不泄密、qB 登录失败时 fail；
+- NexusPHP 错误页脱敏落盘到 `workDir/debug`；
+- CLI `--version` / `config check` / `sites list` / `plan` / `publish` / 退出码。
 
 ---
 
@@ -273,10 +350,11 @@ npm run check     # 用 config.example.json 跑一次 config check
 - [x] 配置系统、secrets、XDG 路径、JSON Schema
 - [x] driver/profile 抽象 + NexusPHP / ReelCore 示例
 - [x] 脱敏、POST 不重试、bencode 限制、台账
-- [ ] `doctor`（Node / config / secrets / qB / mktorrent / ffmpeg / mediainfo）
-- [ ] `plan` / `publish` 单机闭环
+- [x] `doctor`（Node / 配置 / 凭据 / workDir / qB / mktorrent / ffmpeg / mediainfo / 站点）
+- [x] `plan` / `publish` 单机闭环
+- [x] qBittorrent `skip_checking` 回种
+- [x] `limits` 强制：`.torrent` 大小 / 单种内容 / `private=1`
 - [ ] `make`（mktorrent）+ `prepare`（mediainfo + 截图 + 图床）
-- [ ] qBittorrent `skip_checking` 回种
 - [ ] DSH 插件壳与 `pt_*` 工具
 - [ ] 中文 README 完善 + 英文版
 

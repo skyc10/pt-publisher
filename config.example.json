@@ -46,7 +46,10 @@
   },
   "limits": {
     "minIntervalMs": 60000,
-    "maxBatch": 5
+    "maxBatch": 5,
+    "maxTorrentBytes": 10485760,
+    "maxContentBytes": 107374182400,
+    "requirePrivate": true
   },
   "http": {
     "timeoutMs": 30000,

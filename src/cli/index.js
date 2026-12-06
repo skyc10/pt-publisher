@@ -1,9 +1,14 @@
 #!/usr/bin/env node
 import { readFileSync } from 'node:fs';
-import { loadConfig, configSummary } from '../core/config.js';
+import { readFile } from 'node:fs/promises';
+import { configSummary, loadConfig } from '../core/config.js';
 import { PtError } from '../core/errors.js';
 import { createLogger } from '../core/logger.js';
+import { readJson, resolveWorkDir } from '../core/paths.js';
 import { redact } from '../core/redact.js';
+import { createDownloader } from '../downloaders/index.js';
+import { planSite, publishSite } from '../app/site.js';
+import { runDoctor } from '../doctor.js';
 import { createSiteRegistry } from '../drivers/index.js';
 
 const pkg = JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8'));
@@ -13,45 +18,95 @@ const HELP = `pt-publisher ${pkg.version}
 用法：
   pt-publisher config check [--config <file>] [--json]
   pt-publisher sites list [--config <file>] [--profile-dir <dir>] [--json]
+  pt-publisher doctor [--config <file>] [--profile-dir <dir>] [--json]
+  pt-publisher plan --site <id> --torrent <path> --meta <path> [--config <file>]
+  pt-publisher publish --site <id> --torrent <path> --meta <path> [--yes] [--no-seed] [--savepath <path>]
   pt-publisher --version
   pt-publisher --help
 
-当前版本（v0.1）包含：
-  - 配置加载/校验（--config > PT_PUBLISHER_CONFIG > ./pt-publisher.config.json > ~/.config/pt-publisher/config.json）
-  - secrets 读取（文件 0600 或 PT_SECRET_* 环境变量）
-  - 站点 driver/profile 抽象（reelcore / nexusphp / nexusphp-offer）
-  - 安全核心：脱敏、POST 默认不重试、路径守卫、bencode 深度限制
-
-下一步（P0 未完）：doctor / plan / publish / qBittorrent 回种 / DSH 插件壳。
+说明：
+  - plan 只读：策略检查 + 站点表单预检，不提交、不加种。
+  - publish 默认 dry-run；必须显式 --yes 才会提交，提交后默认下载重签种并用 qB skip_checking 回种。
+  - doctor 只做轻量只读检查：Node / 配置 / 凭据 / workDir / 工具链 / qB / 站点连通性。
+  - 所有输出与日志都过 redact，不回显 Cookie、API Key、passkey 或 qB 密码。
 `;
 
 function parseArgs(argv) {
   const args = { _: [], profileDirs: [] };
+  const valueOptions = new Set(['config', 'site', 'torrent', 'meta', 'savepath', 'downloader', 'seed-timeout']);
   for (let index = 0; index < argv.length; index += 1) {
     const item = argv[index];
     if (item === '--json') args.json = true;
     else if (item === '--help' || item === '-h') args.help = true;
     else if (item === '--version' || item === '-v') args.version = true;
-    else if (item === '--config' || item === '-c') {
-      const value = argv[index + 1];
-      if (!value) throw new PtError('--config 需要一个路径', { exitCode: 2 });
-      args.config = value;
-      index += 1;
-    } else if (item.startsWith('--config=')) args.config = item.slice('--config='.length);
+    else if (item === '--yes') args.yes = true;
+    else if (item === '--no-seed') args.seed = false;
     else if (item === '--profile-dir') {
       const value = argv[index + 1];
       if (!value) throw new PtError('--profile-dir 需要一个目录', { exitCode: 2 });
       args.profileDirs.push(value);
       index += 1;
-    } else if (item.startsWith('--profile-dir=')) args.profileDirs.push(item.slice('--profile-dir='.length));
-    else if (item.startsWith('-')) throw new PtError(`未知选项：${item}`, { exitCode: 2 });
-    else args._.push(item);
+    } else if (item.startsWith('--profile-dir=')) {
+      args.profileDirs.push(item.slice('--profile-dir='.length));
+    } else if (item.startsWith('--') && item.includes('=')) {
+      const separator = item.indexOf('=');
+      const key = item.slice(2, separator);
+      const value = item.slice(separator + 1);
+      if (!valueOptions.has(key)) throw new PtError(`未知选项：--${key}`, { exitCode: 2 });
+      if (!value) throw new PtError(`--${key} 需要一个值`, { exitCode: 2 });
+      args[key] = value;
+    } else if (item.startsWith('--')) {
+      const key = item.slice(2);
+      if (!valueOptions.has(key)) throw new PtError(`未知选项：${item}`, { exitCode: 2 });
+      const value = argv[index + 1];
+      if (value === undefined || value.startsWith('--')) throw new PtError(`--${key} 需要一个值`, { exitCode: 2 });
+      args[key] = value;
+      index += 1;
+    } else if (item.startsWith('-')) {
+      throw new PtError(`未知选项：${item}`, { exitCode: 2 });
+    } else {
+      args._.push(item);
+    }
   }
   return args;
 }
 
 function writeJson(stream, value) {
   stream.write(`${JSON.stringify(value, null, 2)}\n`);
+}
+
+function makeLogger(config, stderr) {
+  return createLogger({ level: config?.logging?.level ?? 'info', stream: stderr });
+}
+
+async function loadRegistry({ config, args, env, stderr }) {
+  const logger = makeLogger(config, stderr);
+  const registry = await createSiteRegistry({
+    config,
+    profileDirs: args.profileDirs,
+    secretsDir: config.secretsDir,
+    env,
+    logger,
+  });
+  if (registry.errors.length) {
+    throw new PtError(`profile 加载失败：\n${registry.errors.join('\n')}`, { exitCode: 2 });
+  }
+  return { registry, logger };
+}
+
+function requireEntry(registry, siteId) {
+  const entry = registry.sites.get(siteId);
+  if (!entry) {
+    throw new PtError(`未知站点：${siteId}（可用：${[...registry.sites.keys()].join(', ') || '无'}）`, {
+      exitCode: 2,
+    });
+  }
+  return entry;
+}
+
+async function readMeta(file) {
+  if (!file) throw new PtError('缺少 --meta <file>', { exitCode: 2 });
+  return readJson(file);
 }
 
 async function configCheck({ args, stdout, cwd, env }) {
@@ -85,7 +140,7 @@ async function sitesList({ args, stdout, stderr, cwd, env }) {
     return 2;
   }
 
-  const logger = createLogger({ level: 'error', stream: stderr });
+  const logger = makeLogger(result.config, stderr);
   const registry = await createSiteRegistry({
     config: result.config,
     profileDirs: args.profileDirs,
@@ -127,11 +182,121 @@ async function sitesList({ args, stdout, stderr, cwd, env }) {
   const line = (cells) =>
     `${cells[0].padEnd(widths[0])}  ${cells[1].padEnd(widths[1])}  ${cells[2].padEnd(widths[2])}  ${cells[3]}`;
   stdout.write(`${line(header)}\n`);
-  for (const row of rows) {
-    stdout.write(`${line([row.id, row.driver, row.capabilities.join(','), row.baseUrl])}\n`);
-  }
+  for (const row of rows) stdout.write(`${line([row.id, row.driver, row.capabilities.join(','), row.baseUrl])}\n`);
   for (const warning of registry.warnings) stderr.write(`警告：${warning}\n`);
   return 0;
+}
+
+async function doctorCommand({ args, stdout, stderr, cwd, env }) {
+  const result = await loadConfig({ file: args.config, cwd, env });
+  if (result.errors.length) {
+    for (const error of result.errors) stderr.write(`配置错误：${error}\n`);
+    return 2;
+  }
+
+  const logger = makeLogger(result.config, stderr);
+  const report = await runDoctor({
+    configResult: result,
+    profileDirs: args.profileDirs,
+    env,
+    workDir: resolveWorkDir(result.config),
+    logger,
+  });
+
+  if (args.json) {
+    writeJson(stdout, report);
+  } else {
+    const icon = { ok: '✅', warn: '⚠️', fail: '❌' };
+    const width = Math.max(...report.checks.map((check) => check.label.length));
+    for (const check of report.checks) {
+      stdout.write(`${icon[check.status]} ${check.label.padEnd(width)}  ${check.detail ?? ''}\n`);
+    }
+    stdout.write(`\n${report.ok ? '✅ 自检通过' : '❌ 自检失败'}\n`);
+  }
+  return report.ok ? 0 : 1;
+}
+
+async function planCommand({ args, stdout, stderr, cwd, env }) {
+  if (!args.site) throw new PtError('缺少 --site <id>', { exitCode: 2 });
+  if (!args.torrent) throw new PtError('缺少 --torrent <path>', { exitCode: 2 });
+  const meta = await readMeta(args.meta);
+  const result = await loadConfig({ file: args.config, cwd, env });
+  if (result.errors.length) {
+    for (const error of result.errors) stderr.write(`配置错误：${error}\n`);
+    return 2;
+  }
+  const { registry, logger } = await loadRegistry({ config: result.config, args, env, stderr });
+  const entry = requireEntry(registry, args.site);
+  const out = await planSite({
+    entry,
+    config: result.config,
+    env,
+    logger,
+    torrentPath: args.torrent,
+    meta,
+  });
+  writeJson(stdout, out);
+  return out.ok ? 0 : 2;
+}
+
+async function publishCommand({ args, stdout, stderr, cwd, env }) {
+  if (!args.site) throw new PtError('缺少 --site <id>', { exitCode: 2 });
+  if (!args.torrent) throw new PtError('缺少 --torrent <path>', { exitCode: 2 });
+  const meta = await readMeta(args.meta);
+  const result = await loadConfig({ file: args.config, cwd, env });
+  if (result.errors.length) {
+    for (const error of result.errors) stderr.write(`配置错误：${error}\n`);
+    return 2;
+  }
+  const { registry, logger } = await loadRegistry({ config: result.config, args, env, stderr });
+  const entry = requireEntry(registry, args.site);
+
+  if (args.yes !== true) {
+    const out = await planSite({
+      entry,
+      config: result.config,
+      env,
+      logger,
+      torrentPath: args.torrent,
+      meta,
+    });
+    writeJson(stdout, { ...out, dryRun: true, note: '未加 --yes，只做了 plan，没有提交' });
+    return out.ok ? 3 : 2;
+  }
+
+  const seed = args.seed !== false;
+  let downloader;
+  if (seed) {
+    const name = args.downloader ?? result.config.defaults.downloader ?? Object.keys(result.config.downloaders)[0];
+    downloader = await createDownloader({
+      name,
+      config: result.config,
+      secretsDir: result.config.secretsDir,
+      env,
+      logger,
+    });
+  }
+
+  const seedTimeoutMs = Number(args['seed-timeout'] ?? 60_000);
+  if (!Number.isFinite(seedTimeoutMs) || seedTimeoutMs <= 0) {
+    throw new PtError('--seed-timeout 必须是正数', { exitCode: 2 });
+  }
+
+  const out = await publishSite({
+    entry,
+    config: result.config,
+    env,
+    logger,
+    torrentPath: args.torrent,
+    meta,
+    dryRun: false,
+    seed,
+    downloader,
+    savepath: args.savepath,
+    seedTimeoutMs,
+  });
+  writeJson(stdout, out);
+  return out.ok ? 0 : 1;
 }
 
 /**
@@ -163,9 +328,13 @@ export async function main(
   try {
     if (command === 'config' && subcommand === 'check') return await configCheck({ args, stdout, cwd, env });
     if (command === 'sites' && subcommand === 'list') return await sitesList({ args, stdout, stderr, cwd, env });
+    if (command === 'doctor') return await doctorCommand({ args, stdout, stderr, cwd, env });
+    if (command === 'plan') return await planCommand({ args, stdout, stderr, cwd, env });
+    if (command === 'publish') return await publishCommand({ args, stdout, stderr, cwd, env });
     throw new PtError(`未知命令：${args._.join(' ')}（用 --help 查看）`, { exitCode: 2 });
   } catch (err) {
     stderr.write(`错误：${redact(err?.message ?? String(err))}\n`);
+    if (err?.debugFile) stderr.write(`错误页（已脱敏）：${err.debugFile}\n`);
     return err?.exitCode ?? 1;
   }
 }
