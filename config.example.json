@@ -1,0 +1,60 @@
+{
+  "$schema": "./schema/config.schema.json",
+  "version": 1,
+  "mode": "standalone",
+  "workDir": "~/.local/share/pt-publisher",
+  "secretsDir": "~/.config/pt-publisher/secrets",
+  "defaults": {
+    "sites": ["my-site"],
+    "downloader": "default"
+  },
+  "sites": {
+    "my-site": {
+      "profile": "nexusphp.example",
+      "baseUrl": "https://pt.example.com",
+      "enabled": true,
+      "auth": {
+        "type": "cookie",
+        "secret": "my-site-cookie"
+      },
+      "options": {
+        "category": "电影",
+        "team": "Other"
+      }
+    }
+  },
+  "downloaders": {
+    "default": {
+      "type": "qbittorrent",
+      "baseUrl": "http://127.0.0.1:8080",
+      "username": "admin",
+      "secret": "qb-default",
+      "savepath": "/data/media",
+      "category": "pt"
+    }
+  },
+  "imageHost": {
+    "type": "none"
+  },
+  "media": {
+    "ffmpeg": "ffmpeg",
+    "ffprobe": "ffprobe",
+    "mediainfo": "mediainfo",
+    "mktorrent": "mktorrent",
+    "screenshots": 3,
+    "width": 1920
+  },
+  "limits": {
+    "minIntervalMs": 60000,
+    "maxBatch": 5
+  },
+  "http": {
+    "timeoutMs": 30000,
+    "retries": 2,
+    "retryOnPost": false,
+    "userAgent": "pt-publisher/0.1"
+  },
+  "logging": {
+    "level": "info"
+  }
+}

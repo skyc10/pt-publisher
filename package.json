@@ -1,0 +1,42 @@
+{
+  "name": "@yourname/pt-publisher",
+  "version": "0.1.0",
+  "description": "PT publisher with pluggable site profiles: standalone publish + qBittorrent seeding.",
+  "type": "module",
+  "license": "MIT",
+  "private": true,
+  "engines": {
+    "node": ">=20"
+  },
+  "bin": {
+    "pt-publisher": "./bin/pt-publisher.js"
+  },
+  "main": "./src/index.js",
+  "exports": {
+    ".": "./src/index.js",
+    "./core": "./src/core/index.js",
+    "./drivers": "./src/drivers/index.js",
+    "./profiles/*": "./profiles/*"
+  },
+  "files": [
+    "bin",
+    "src",
+    "profiles",
+    "schema",
+    "config.example.json",
+    "README.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "test": "node --test",
+    "test:watch": "node --test --watch",
+    "check": "node bin/pt-publisher.js config check --config config.example.json"
+  },
+  "keywords": [
+    "pt",
+    "torrent",
+    "qbittorrent",
+    "nexusphp",
+    "reelcore"
+  ]
+}

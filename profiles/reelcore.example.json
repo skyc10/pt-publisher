@@ -1,0 +1,28 @@
+{
+  "id": "reelcore.example",
+  "driver": "reelcore",
+  "baseUrl": "https://www.example.com",
+  "apiBaseUrl": "https://api.example.com",
+  "auth": {
+    "type": "api-key",
+    "header": "X-API-Key",
+    "secret": "site-api-key"
+  },
+  "capabilities": ["search", "download", "upload", "status", "describe"],
+  "endpoints": {
+    "create": "/api/v1/automation/torrents",
+    "metadata": "/api/v1/automation/torrents/{id}/metadata",
+    "submit": "/api/v1/automation/torrents/{id}/submit",
+    "status": "/api/v1/automation/torrents/{id}",
+    "search": "/api/torrent/search",
+    "dlToken": "/api/torrent/genDlToken",
+    "media": "/api/v1/media?q={q}"
+  },
+  "enums": {
+    "source": ["未知", "Blu-ray Disc", "Remux", "Encode", "BDRip", "WEB-DL", "WEBRip", "HDTV"],
+    "resolution": ["2160p", "1080p", "1080i", "720p", "576p", "480p"],
+    "videoCodec": ["HEVC / H.265", "AVC / H.264", "AV1", "VP9", "VC-1", "MPEG-2"],
+    "hdr": ["SDR", "10bit", "HDR10", "HDR10+", "HLG", "Dolby Vision", "Dolby Vision + HDR10"],
+    "subtitles": ["zh", "en", "ja", "other"]
+  }
+}

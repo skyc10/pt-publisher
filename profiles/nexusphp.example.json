@@ -1,0 +1,84 @@
+{
+  "id": "nexusphp.example",
+  "driver": "nexusphp",
+  "baseUrl": "https://pt.example.com",
+  "auth": {
+    "type": "cookie",
+    "secret": "site-cookie"
+  },
+  "capabilities": ["search", "download", "upload"],
+  "endpoints": {
+    "form": "/upload.php",
+    "upload": "/takeupload.php",
+    "search": "/torrents.php?search={q}&search_area=0&search_mode=0",
+    "download": "/download.php?id={id}",
+    "details": "/details.php?id={id}"
+  },
+  "form": {
+    "category": {
+      "select": "#browsecat",
+      "modeAttr": "data-mode",
+      "modeDefault": "4"
+    },
+    "fields": {
+      "file": "file",
+      "title": "name",
+      "subtitle": "small_descr",
+      "description": "descr",
+      "mediaInfo": "technical_info",
+      "imdb": "url",
+      "douban": "pt_gen",
+      "qr": "qr"
+    },
+    "quality": {
+      "medium": "medium_sel[{mode}]",
+      "videoCodec": "codec_sel[{mode}]",
+      "resolution": "standard_sel[{mode}]",
+      "audioCodec": "audiocodec_sel[{mode}]",
+      "team": "team_sel[{mode}]"
+    },
+    "tags": "tags[{mode}][]",
+    "submitValue": "发布",
+    "blocking": ["medium", "videoCodec", "resolution", "audioCodec"]
+  },
+  "enums": {
+    "medium": {
+      "bluray": "Blu-ray 原盘",
+      "blu-ray": "Blu-ray 原盘",
+      "encode": "Encode",
+      "remux": "Remux",
+      "web-dl": "WEB-DL",
+      "webdl": "WEB-DL"
+    },
+    "resolution": {
+      "2160p": "4K",
+      "4k": "4K",
+      "1080p": "1080p",
+      "1080i": "1080i",
+      "720p": "720p",
+      "sd": "SD"
+    },
+    "videoCodec": {
+      "x265": "H.265(HEVC)",
+      "h265": "H.265(HEVC)",
+      "hevc": "H.265(HEVC)",
+      "x264": "H.264(AVC)",
+      "h264": "H.264(AVC)",
+      "avc": "H.264(AVC)",
+      "av1": "AV1"
+    },
+    "audioCodec": {
+      "ddp": "DD/AC3",
+      "ddp 5.1": "DD/AC3",
+      "eac3": "DD/AC3",
+      "ac3": "DD/AC3",
+      "flac": "FLAC",
+      "aac": "AAC",
+      "truehd": "TrueHD",
+      "dts": "DTS"
+    }
+  },
+  "search": {
+    "sizeClass": "rowfollow"
+  }
+}

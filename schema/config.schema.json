@@ -1,0 +1,119 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://example.invalid/pt-publisher/config.schema.json",
+  "title": "pt-publisher config",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["version", "sites"],
+  "properties": {
+    "$schema": { "type": "string" },
+    "version": { "const": 1 },
+    "mode": { "enum": ["standalone", "relay"], "default": "standalone" },
+    "workDir": { "type": "string", "minLength": 1 },
+    "secretsDir": { "type": "string", "minLength": 1 },
+    "defaults": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "sites": { "type": "array", "items": { "type": "string" }, "uniqueItems": true },
+        "downloader": { "type": "string" }
+      }
+    },
+    "sites": {
+      "type": "object",
+      "minProperties": 1,
+      "additionalProperties": { "$ref": "#/$defs/site" }
+    },
+    "downloaders": {
+      "type": "object",
+      "additionalProperties": { "$ref": "#/$defs/downloader" }
+    },
+    "imageHost": { "$ref": "#/$defs/imageHost" },
+    "media": { "$ref": "#/$defs/media" },
+    "limits": { "$ref": "#/$defs/limits" },
+    "http": { "$ref": "#/$defs/http" },
+    "logging": { "$ref": "#/$defs/logging" }
+  },
+  "$defs": {
+    "site": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["profile", "baseUrl"],
+      "properties": {
+        "profile": { "type": "string", "minLength": 1 },
+        "baseUrl": { "type": "string", "format": "uri" },
+        "enabled": { "type": "boolean", "default": true },
+        "auth": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "type": { "enum": ["cookie", "api-key", "none"] },
+            "secret": { "type": "string", "pattern": "^[A-Za-z0-9._-]+$" }
+          }
+        },
+        "options": { "type": "object", "additionalProperties": true }
+      }
+    },
+    "downloader": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "baseUrl", "secret", "savepath"],
+      "properties": {
+        "type": { "enum": ["qbittorrent"] },
+        "baseUrl": { "type": "string", "format": "uri" },
+        "username": { "type": "string" },
+        "secret": { "type": "string", "pattern": "^[A-Za-z0-9._-]+$" },
+        "savepath": { "type": "string", "minLength": 1 },
+        "category": { "type": "string" },
+        "referer": { "type": "string" }
+      }
+    },
+    "imageHost": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type"],
+      "properties": {
+        "type": { "enum": ["none", "lsky"] },
+        "baseUrl": { "type": "string", "format": "uri" },
+        "secret": { "type": "string", "pattern": "^[A-Za-z0-9._-]+$" }
+      }
+    },
+    "media": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "ffmpeg": { "type": "string" },
+        "ffprobe": { "type": "string" },
+        "mediainfo": { "type": "string" },
+        "mktorrent": { "type": "string" },
+        "screenshots": { "type": "integer", "minimum": 1, "maximum": 9 },
+        "width": { "type": "integer", "minimum": 320 }
+      }
+    },
+    "limits": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "minIntervalMs": { "type": "integer", "minimum": 0 },
+        "maxBatch": { "type": "integer", "minimum": 1 }
+      }
+    },
+    "http": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "timeoutMs": { "type": "integer", "minimum": 1000 },
+        "retries": { "type": "integer", "minimum": 0, "maximum": 5 },
+        "retryOnPost": { "type": "boolean", "default": false },
+        "userAgent": { "type": "string" }
+      }
+    },
+    "logging": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "level": { "enum": ["error", "warn", "info", "debug"], "default": "info" }
+      }
+    }
+  }
+}

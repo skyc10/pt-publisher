@@ -1,0 +1,17 @@
+{
+  "id": 43666,
+  "status": "pending",
+  "seeders": 1,
+  "leechers": 2,
+  "size_bytes": 10493277548,
+  "release_name": "Test.Show.2024.1080p.BluRay.x265-TEST",
+  "info_hash": "def456",
+  "source_info_hash": "abc123",
+  "publisher": { "state": "ok", "user": "someone" },
+  "screenshots": ["https://img.example.com/1.jpg"],
+  "moderation_reason": null,
+  "download_allowed": true,
+  "published_at": null,
+  "submitted_at": "2026-12-05T18:10:37Z",
+  "description": "a very long description that should never be projected"
+}

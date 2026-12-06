@@ -1,0 +1,38 @@
+<!doctype html>
+<html>
+  <body>
+    <form action="takeupload.php" method="post" enctype="multipart/form-data">
+      <input type="hidden" name="form_token" value="tok123" />
+      <select name="type" id="browsecat" data-mode="4">
+        <option value="0">请选择</option>
+        <option value="401">电影</option>
+        <option value="405">动漫</option>
+      </select>
+      <select name="medium_sel[4]">
+        <option value="0">请选择</option>
+        <option value="7">Encode</option>
+        <option value="1">Blu-ray 原盘</option>
+      </select>
+      <select name="codec_sel[4]">
+        <option value="6">H.265(HEVC)</option>
+        <option value="1">H.264(AVC)</option>
+      </select>
+      <select name="standard_sel[4]">
+        <option value="5">4K</option>
+        <option value="1">1080p</option>
+      </select>
+      <select name="audiocodec_sel[4]">
+        <option value="1">DD/AC3</option>
+        <option value="13">FLAC</option>
+      </select>
+      <select name="team_sel[4]">
+        <option value="1">Other</option>
+        <option value="2">WiKi</option>
+      </select>
+      <label><input type="checkbox" name="tags[4][]" value="1" />中字</label>
+      <label><input type="checkbox" name="tags[4][]" value="2" />完结</label>
+      <input type="text" name="qr" id="qr" value="发布" />
+      <input type="submit" value="发布" />
+    </form>
+  </body>
+</html>

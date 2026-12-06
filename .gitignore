@@ -1,0 +1,26 @@
+# dependencies
+node_modules/
+coverage/
+dist/
+
+# local config and secrets
+config.local.json
+Secrets/
+secrets/
+.env
+
+# runtime state
+.work/
+profiles/private/
+
+# torrent files may contain a passkey: never commit them
+*.torrent
+*.!qB
+*.tgz
+
+# logs and OS noise
+*.log
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
