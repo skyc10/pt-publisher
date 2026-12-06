@@ -234,11 +234,11 @@ token 放 `secretsDir/pt_tools_token`，或 `export PT_SECRET_PT_TOOLS_TOKEN=...
 
 ```bash
 # 找资源（只读）
-pt-publisher search "Frieren" --sites cola,baozi --free-only --limit 20
+pt-publisher search "Frieren" --sites site-a,site-b --free-only --limit 20
 
 # 推下载：默认 confirm=false，只预览；--yes 才真正推送
-pt-publisher grab --site cola --torrent-id 12345 --downloader-id 1
-pt-publisher grab --site cola --torrent-id 12345 --downloader-id 1 --yes
+pt-publisher grab --site my-site --torrent-id 12345 --downloader-id 1
+pt-publisher grab --site my-site --torrent-id 12345 --downloader-id 1 --yes
 
 # 整理：默认 preview；--yes 才 organize_media
 pt-publisher organize --hash <hash> --downloader-id 1 --tmdb-id 12345 --media-type tv
@@ -248,7 +248,7 @@ pt-publisher organize --hash <hash> --downloader-id 1 --tmdb-id 12345 --media-ty
 pt-publisher prepare --video /data/media/.../movie.mkv --out meta.json --recognize
 
 # 发布回种成功后整理入库（失败不覆盖发布成功状态）
-pt-publisher publish --site cola --torrent x.torrent --meta meta.json --yes --organize
+pt-publisher publish --site my-site --torrent x.torrent --meta meta.json --yes --organize
 ```
 
 `doctor` 在 `ptTools.enabled=true` 时额外执行一次 `initialize` + `get_downloader_stats` 只读探活；token 只从 secrets 读，输出与日志均经 `redact()`，不会回显 Bearer Token。
