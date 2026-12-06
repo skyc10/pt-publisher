@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { HttpError, PtError } from '../core/errors.js';
+import { redact } from '../core/redact.js';
 import { formatSize, publicTorrent } from '../core/torrent.js';
 import { readTorrentInput, stripTrailingSlash } from './util.js';
 
@@ -241,7 +242,10 @@ export function createReelCore(profile, siteConfig = {}) {
       });
       return {
         status: response.status,
-        body: response.status === 200 ? projectStatus(response.json ?? {}) : { error: response.text.slice(0, 300) },
+        body:
+          response.status === 200
+            ? projectStatus(response.json ?? {})
+            : { error: redact(response.text.slice(0, 300)) },
       };
     },
 

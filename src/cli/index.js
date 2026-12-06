@@ -22,7 +22,7 @@ const HELP = `pt-publisher ${pkg.version}
   - 站点 driver/profile 抽象（reelcore / nexusphp / nexusphp-offer）
   - 安全核心：脱敏、POST 默认不重试、路径守卫、bencode 深度限制
 
-下一步（P0 未完）：doctor / plan / publish / qBittorrent 回种 / 单元测试扩展。
+下一步（P0 未完）：doctor / plan / publish / qBittorrent 回种 / DSH 插件壳。
 `;
 
 function parseArgs(argv) {
