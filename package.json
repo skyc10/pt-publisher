@@ -1,7 +1,11 @@
 {
-  "name": "@yourname/pt-publisher",
+  "name": "@skyc10/pt-publisher",
   "version": "0.1.0",
   "description": "Standalone-first PT publisher: mktorrent, mediainfo/screenshots, site profiles, qBittorrent skip_checking seeding, DSH tools.",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/skyc10/pt-publisher.git"
+  },
   "type": "module",
   "license": "MIT",
   "private": true,

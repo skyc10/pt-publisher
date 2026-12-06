@@ -6,7 +6,7 @@
 
 > 当前版本：**v0.1（P0 完成）**。已完成配置系统、secrets、driver/profile 抽象、脱敏与 HTTP 安全策略、`doctor`、`plan` / `publish` 单机闭环、qB `skip_checking` 回种、`make` / `prepare` 与 DSH 插件壳。
 >
-> License：MIT。包名 `@yourname/pt-publisher` 是占位 scope，发布 npm 前再改；当前 `private: true` 防止误发布。
+> License：MIT。仓库地址：`https://github.com/skyc10/pt-publisher`，包名 `@skyc10/pt-publisher`。
 
 ---
 
@@ -36,7 +36,7 @@
 要求：Node.js >= 20。
 
 ```bash
-git clone <your-repo-url> pt-publisher
+git clone https://github.com/skyc10/pt-publisher.git pt-publisher
 cd pt-publisher
 npm link            # 或 npm install -g .
 pt-publisher --version
