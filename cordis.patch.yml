@@ -1,0 +1,6 @@
+# pt-publisher —— DSH 插件行。
+# 由包清单的 dsh.bundle.patch 声明；安装后 DSH 自动挂载。
+- insert:
+    - id: pt-publisher
+      name: '@yourname/pt-publisher'
+      config: {}

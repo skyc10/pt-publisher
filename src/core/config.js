@@ -18,6 +18,7 @@ const TOP_LEVEL = new Set([
   'downloaders',
   'imageHost',
   'media',
+  'make',
   'limits',
   'http',
   'logging',
@@ -107,7 +108,14 @@ export function normalizeConfig(raw, { file } = {}) {
       mktorrent: 'mktorrent',
       screenshots: 3,
       width: 1920,
+      maxScreenshotBytes: 2 * 1024 * 1024,
       ...(raw.media ?? {}),
+    },
+    make: {
+      announce: 'https://tracker.example.com/announce',
+      pieceLength: 0,
+      threads: 1,
+      ...(raw.make ?? {}),
     },
     limits: {
       minIntervalMs: 60000,
@@ -221,6 +229,21 @@ export function validateConfig(config, { errors = [], warnings = [] } = {}) {
       errors.push('media.screenshots 必须是 1–9 的整数');
     }
     if (!Number.isInteger(media.width) || media.width < 320) errors.push('media.width 必须是 >= 320 的整数');
+    if (!Number.isInteger(media.maxScreenshotBytes) || media.maxScreenshotBytes < 1024) {
+      errors.push('media.maxScreenshotBytes 必须是 >= 1024 的整数');
+    }
+  }
+
+  const make = config.make;
+  if (!isObject(make)) errors.push('make 必须是对象');
+  else {
+    if (!isHttpUrl(make.announce)) errors.push('make.announce 必须是 http(s) URL');
+    if (!Number.isInteger(make.pieceLength) || (make.pieceLength !== 0 && (make.pieceLength < 18 || make.pieceLength > 25))) {
+      errors.push('make.pieceLength 必须是 0 或 18–25 的整数（0 = 自动）');
+    }
+    if (!Number.isInteger(make.threads) || make.threads < 1 || make.threads > 8) {
+      errors.push('make.threads 必须是 1–8 的整数');
+    }
   }
 
   const limits = config.limits;

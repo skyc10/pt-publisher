@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "PT publisher",
+    "description": "Standalone-first PT publishing with qBittorrent seeding: plan / submit / make / prepare / doctor.",
+    "detail": "docs/DETAIL.md"
+  }
+}

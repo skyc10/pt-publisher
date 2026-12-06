@@ -7,3 +7,8 @@ export * from './drivers/context.js';
 export * from './downloaders/index.js';
 export * from './app/site.js';
 export * from './doctor.js';
+export * from './app/prepare.js';
+export * from './media/mktorrent.js';
+export * from './media/mediainfo.js';
+export * from './imagehosts/lsky.js';
+export * from './plugin/tools.js';

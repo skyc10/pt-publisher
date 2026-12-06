@@ -69,6 +69,7 @@ export async function publishSite({
   downloader,
   savepath,
   seedTimeoutMs = 60_000,
+  idempotencyKey,
 }) {
   if (!dryRun && seed && !downloader) {
     throw new PtError('seed=true 但未提供 downloader（先创建下载器，或传 --no-seed）', {
@@ -99,7 +100,7 @@ export async function publishSite({
     return { ok: true, dryRun: true, stage: 'plan', ...base, plan };
   }
 
-  const submitted = await entry.adapter.submit({ torrentPath, meta }, prepared.ctx);
+  const submitted = await entry.adapter.submit({ torrentPath, meta, idempotencyKey }, prepared.ctx);
   if (!submitted || submitted.ok === false) {
     return { ok: false, stage: 'submit', ...base, submitted };
   }

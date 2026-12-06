@@ -7,6 +7,9 @@ import { createLogger } from '../core/logger.js';
 import { readJson, resolveWorkDir } from '../core/paths.js';
 import { redact } from '../core/redact.js';
 import { createDownloader } from '../downloaders/index.js';
+import { prepareRelease } from '../app/prepare.js';
+import { findLargestVideo } from '../media/mediainfo.js';
+import { runMktorrent } from '../media/mktorrent.js';
 import { planSite, publishSite } from '../app/site.js';
 import { runDoctor } from '../doctor.js';
 import { createSiteRegistry } from '../drivers/index.js';
@@ -21,6 +24,9 @@ const HELP = `pt-publisher ${pkg.version}
   pt-publisher doctor [--config <file>] [--profile-dir <dir>] [--json]
   pt-publisher plan --site <id> --torrent <path> --meta <path> [--config <file>]
   pt-publisher publish --site <id> --torrent <path> --meta <path> [--yes] [--no-seed] [--savepath <path>]
+  pt-publisher make --path <dir|file> --output <x.torrent> [--announce <url>] [--piece-length <18-25>]
+  pt-publisher prepare --video <file> [--out meta.json] [--meta base.json]
+  pt-publisher prepare --path <dir> [--out meta.json]
   pt-publisher --version
   pt-publisher --help
 
@@ -33,7 +39,7 @@ const HELP = `pt-publisher ${pkg.version}
 
 function parseArgs(argv) {
   const args = { _: [], profileDirs: [] };
-  const valueOptions = new Set(['config', 'site', 'torrent', 'meta', 'savepath', 'downloader', 'seed-timeout']);
+  const valueOptions = new Set(['config', 'site', 'torrent', 'meta', 'savepath', 'downloader', 'seed-timeout', 'idempotency-key', 'path', 'output', 'announce', 'piece-length', 'video', 'out']);
   for (let index = 0; index < argv.length; index += 1) {
     const item = argv[index];
     if (item === '--json') args.json = true;
@@ -294,9 +300,55 @@ async function publishCommand({ args, stdout, stderr, cwd, env }) {
     downloader,
     savepath: args.savepath,
     seedTimeoutMs,
+    idempotencyKey: args["idempotency-key"],
   });
   writeJson(stdout, out);
   return out.ok ? 0 : 1;
+}
+
+async function makeCommand({ args, stdout, stderr, cwd, env }) {
+  if (!args.path) throw new PtError('缺少 --path <dir|file>', { exitCode: 2 });
+  if (!args.output) throw new PtError('缺少 --output <x.torrent>', { exitCode: 2 });
+  const result = await loadConfig({ file: args.config, cwd, env });
+  if (result.errors.length) {
+    for (const error of result.errors) stderr.write(`配置错误：${error}\n`);
+    return 2;
+  }
+  const logger = makeLogger(result.config, stderr);
+  const pieceLength = args['piece-length'] === undefined ? result.config.make.pieceLength : Number(args['piece-length']);
+  const out = await runMktorrent({
+    path: args.path,
+    output: args.output,
+    announce: args.announce ?? result.config.make.announce,
+    pieceLength,
+    threads: result.config.make.threads,
+    logger,
+  });
+  writeJson(stdout, out);
+  return 0;
+}
+
+async function prepareCommand({ args, stdout, stderr, cwd, env }) {
+  const result = await loadConfig({ file: args.config, cwd, env });
+  if (result.errors.length) {
+    for (const error of result.errors) stderr.write(`配置错误：${error}\n`);
+    return 2;
+  }
+  let video = args.video;
+  if (!video && args.path) video = (await findLargestVideo(args.path)).path;
+  if (!video) throw new PtError('缺少 --video <file>（或 --path <dir> 自动找最大视频）', { exitCode: 2 });
+  const meta = args.meta ? await readMeta(args.meta) : {};
+  const logger = makeLogger(result.config, stderr);
+  const out = await prepareRelease({
+    videoPath: video,
+    outPath: args.out,
+    meta,
+    config: result.config,
+    env,
+    logger,
+  });
+  writeJson(stdout, out);
+  return 0;
 }
 
 /**
@@ -331,6 +383,8 @@ export async function main(
     if (command === 'doctor') return await doctorCommand({ args, stdout, stderr, cwd, env });
     if (command === 'plan') return await planCommand({ args, stdout, stderr, cwd, env });
     if (command === 'publish') return await publishCommand({ args, stdout, stderr, cwd, env });
+    if (command === 'make') return await makeCommand({ args, stdout, stderr, cwd, env });
+    if (command === 'prepare') return await prepareCommand({ args, stdout, stderr, cwd, env });
     throw new PtError(`未知命令：${args._.join(' ')}（用 --help 查看）`, { exitCode: 2 });
   } catch (err) {
     stderr.write(`错误：${redact(err?.message ?? String(err))}\n`);

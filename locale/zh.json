@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "PT 发种器",
+    "description": "单机优先的 PT 发种与 qBittorrent 回种工具：plan / submit / make / prepare / doctor。",
+    "detail": "docs/DETAIL.md"
+  }
+}

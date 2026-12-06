@@ -1,5 +1,9 @@
 # plugin/
 
-P0 下一步：DSH 插件壳，注册 `pt_plan` / `pt_submit` / `pt_flow` / `pt_seed` / `pt_status` / `pt_ledger` / `pt_doctor` 等工具。
+DSH 插件壳已实现：
 
-核心逻辑全部在 `src/core` 与 `src/drivers`；插件壳只负责读配置、收参数、调用适配器、渲染结果，不放站点逻辑。
+- `index.js`：`apply(ctx, config)` 注册工具；`inject = ['tools']`。
+- `tools.js`：8 个 `pt_*` 工具（doctor / plan / submit / make / prepare / scan / ledger / status）。
+- 所有工具出口 `toJson(redact(...))`，保证 lossless JSON 且不泄密。
+
+安装：Plugin Manager → Add plugin 选择仓库目录（或 `plugin_manager install_bundle`）。配置默认读 `~/.config/pt-publisher/config.json`，也可在插件行 `config.configPath` 覆盖。

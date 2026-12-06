@@ -4,7 +4,7 @@
 
 目标是把发种从「每次写脚本」变成一条可重复的命令；站点通过 **driver + profile** 接入，不把任何一家 PT 站写死。CLI 与 DSH 插件共用同一套核心。
 
-> 当前版本：**v0.1（P0 进行中）**。已完成配置系统、secrets、driver/profile 抽象、脱敏与 HTTP 安全策略、`doctor`、`plan` / `publish` 单机闭环与 qB `skip_checking` 回种；`make` / `prepare` / DSH 插件壳待接入（见文末路线图）。
+> 当前版本：**v0.1（P0 完成）**。已完成配置系统、secrets、driver/profile 抽象、脱敏与 HTTP 安全策略、`doctor`、`plan` / `publish` 单机闭环、qB `skip_checking` 回种、`make` / `prepare` 与 DSH 插件壳。
 >
 > License：MIT。包名 `@yourname/pt-publisher` 是占位 scope，发布 npm 前再改；当前 `private: true` 防止误发布。
 
@@ -26,7 +26,8 @@
 | `limits` 强制（`.torrent` 大小 / 单种内容 / `private=1`） | ✅ |
 | `doctor` 轻量自检（Node / 配置 / 凭据 / workDir / 工具链 / qB / 站点） | ✅ |
 | `plan` / `publish` 单机闭环 + qB `skip_checking` 回种 | ✅ |
-| `make` / `prepare`（制种 + 截图 + 图床） / DSH 插件壳 | ⏳ P0 下一步 |
+| `make` / `prepare`（制种 + 截图 + 图床） | ✅ |
+| DSH 插件壳与 `pt_*` 工具 | ✅ |
 
 ---
 
@@ -157,6 +158,58 @@ pt-publisher publish --site my-site --torrent ./x.torrent --meta ./meta.json --y
 4. 等 `progress=1` 且 `uploading/stalledUP`（带 settle 二次确认）；
 5. 写本地台账 `workDir/submitted.json`。
 
+### 2.6 make / prepare：制种与素材
+
+```bash
+# 生成私有 v1 种子：默认 -p，piece length 自动，announce 用占位 tracker
+pt-publisher make \
+  --path /data/media/Test.Release \
+  --output ./x.torrent \
+  --announce https://tracker.example.com/announce
+
+# 生成 MediaInfo + 3 张截图；imageHost=none 时只写本地 JPG，不联网
+pt-publisher prepare \
+  --video /data/media/Test.Release/movie.mkv \
+  --out ./meta.json
+
+# 也可以给目录，自动找体积最大的视频
+pt-publisher prepare --path /data/media/Test.Release --out ./meta.json
+```
+
+`make`：
+
+- 默认 `-p`（`private=1`），不会生成公开种子；
+- `-l` 按内容体积自动选择（1 GiB→18、10 GiB→21、100 GiB→24），把 piece 数控制在 8000 左右、上限 20000；
+- 未传 `--announce` 时用 `config.make.announce` 的占位 tracker；正式发种前换成站点 announce；
+- 生成后回读 `.torrent`，校验 `private=1` 与 infoHash。
+
+`prepare`：
+
+- MediaInfo 自动把 `Complete name` / `Folder name` / `File name` 裁剪为文件名或 `.`，不泄露本机/VPS 目录；
+- 截图 3 张 1920 宽 JPG，单张强制 ≤ `media.maxScreenshotBytes`（默认 2 MB），超限自动提高 `-q:v` 重编码；
+- ffmpeg 固定带 `-nostdin`，不会在后台等待标准输入；
+- `imageHost.type=none`：只返回本地路径，`meta.screenshots` 也是本地路径，**不联网、不报错**；
+- `imageHost.type=lsky`：上传后 `meta.screenshots` 写外链，返回 `url` / `bbcode`。
+
+### 2.7 DSH 插件
+
+安装：Plugin Manager → Add plugin → 选择本仓库目录（或对 agent 使用 `plugin_manager install_bundle`，target 传本地绝对路径 / npm spec）。包清单已声明 `dsh.bundle.patch`，安装后自动挂载 `pt_*` 工具。
+
+| 工具 | 作用 |
+|---|---|
+| `pt_doctor` | 轻量只读自检 |
+| `pt_plan` | limits + 站点表单 + 请求序列（只读） |
+| `pt_submit` | `confirm=false` 只 plan；`confirm=true` 提交并回种 |
+| `pt_make` | mktorrent 生成私有 v1 种子 |
+| `pt_prepare` | MediaInfo + 截图 + 可选图床上传 |
+| `pt_scan` | 大小/分片/private/limits/passkey 检查 |
+| `pt_ledger` | 台账 list / export / add / rm |
+| `pt_status` | 站点状态（目前 ReelCore） |
+
+- 配置默认读 `~/.config/pt-publisher/config.json`；也可在插件行 `config.configPath` 指定。
+- 所有工具返回 lossless JSON（无 `undefined` 键）、统一过 `redact()`，且只返回摘要/预览，不灌完整 MediaInfo。
+- 插件展示元数据在 `locale/{zh,en}.json`，图标 `icon.svg`，详情 `docs/DETAIL.md`。
+
 ---
 
 ## 3. 配置说明
@@ -196,7 +249,13 @@ pt-publisher publish --site my-site --torrent ./x.torrent --meta ./meta.json --y
     "mediainfo": "mediainfo",
     "mktorrent": "mktorrent",
     "screenshots": 3,
-    "width": 1920
+    "width": 1920,
+    "maxScreenshotBytes": 2097152
+  },
+  "make": {
+    "announce": "https://tracker.example.com/announce",
+    "pieceLength": 0,
+    "threads": 1
   },
   "limits": {
     "minIntervalMs": 60000,
@@ -221,7 +280,11 @@ pt-publisher publish --site my-site --torrent ./x.torrent --meta ./meta.json --y
 | `sites.<id>.baseUrl` | 覆盖 profile 的站点地址 |
 | `sites.<id>.auth` | `cookie` / `api-key` / `none`，`secret` 是逻辑名 |
 | `downloaders.<id>.savepath` | qB 的保存路径（qB 容器内路径） |
-| `imageHost.type` | `none`（默认，手填外链）或 `lsky` |
+| `imageHost.type` | `none`（默认，本地截图）或 `lsky`（上传外链） |
+| `media.maxScreenshotBytes` | 单张截图上限，默认 2 MB |
+| `make.announce` | mktorrent 的占位 announce |
+| `make.pieceLength` | 0 = 自动（18–25）；也可手动指定 |
+| `make.threads` | mktorrent 线程数，默认 1 |
 | `limits.maxTorrentBytes` | `.torrent` 文件字节上限；默认 10 MiB，0 = 不限制 |
 | `limits.maxContentBytes` | 单种内容总字节上限；示例 100 GiB，0 = 不限制 |
 | `limits.requirePrivate` | 必须 `private=1`；默认 `true` |
@@ -284,6 +347,10 @@ pt-publisher publish --site my-site --torrent ./x.torrent --meta ./meta.json --y
 - **`publicTorrent()`**：`plan` 输出会剔除 `announce` / `announce-list`，避免 passkey 回显。
 - **错误页脱敏落盘**：NexusPHP 提交失败时写 `workDir/debug/<site>-error-<timestamp>.html`，内容先过 `redact()`；不会落到进程 CWD。
 - **`doctor` 只读**：qB 只做 login + `app/version`；站点只发一个 `probe()` GET；输出不含任何凭据值。
+- **MediaInfo 脱敏**：`Complete name` / `Folder name` / `File name` 只保留文件名或 `.`，不泄露本机/VPS 目录。
+- **`make` 私有种子**：默认 `-p`（private=1），piece length 自动，生成后回读校验。
+- **`prepare` 默认不联网**：`imageHost=none` 只生成本地 JPG，单张 <= `media.maxScreenshotBytes`；`lsky` 才上传。
+- **DSH 返回契约**：所有 `pt_*` 工具出口 `toJson(redact(...))`，无 `undefined` 键，只返回摘要/预览。
 - **路径与名称校验**：secret/profile 逻辑名只允许 `[A-Za-z0-9._-]`；后续 relay 的路径守卫会拒绝 `..` 穿越。
 - **bencode 限制**：默认 `maxDepth=64`、`maxBytes=64 MiB`，避免恶意种子打爆栈。
 - **不做验证码/风控绕过**：遇到人机验证应停下，由用户处理。
@@ -302,13 +369,19 @@ src/
   core/                    # config / secrets / paths / redact / http / torrent / ledger / match / policy / debug
   drivers/                 # profile 加载 + reelcore / nexusphp 驱动 + 站点上下文
   downloaders/             # qBittorrent 客户端与下载器工厂
-  app/                     # site.js：plan / publish 单机闭环
+  media/                   # mktorrent 制种、MediaInfo 脱敏、ffmpeg 截图
+  imagehosts/              # lsky 图床
+  app/                     # site.js（plan/publish）、prepare.js（素材）
   doctor.js                # 轻量只读自检
-  plugin/                  # DSH 插件壳（P0 下一步）
+  plugin/                  # DSH 插件壳 + pt_* 工具
 profiles/                  # 通用示例 profile（不含真实站点）
 schema/                    # config JSON Schema
 test/                      # node:test 单元测试
 test-support/              # 测试辅助（bencode 编码器、临时目录）
+locale/                    # DSH 插件展示元数据
+icon.svg                   # DSH 插件图标
+docs/DETAIL.md             # DSH 插件详情
+cordis.patch.yml           # DSH bundle patch
 config.example.json
 ```
 
@@ -338,13 +411,16 @@ npm run check     # 用 config.example.json 跑一次 config check
 - `publishSite`：dry-run、submit → 下载重签种 → qB 回种 → 台账；
 - `doctor`：全部通过时不泄密、qB 登录失败时 fail；
 - NexusPHP 错误页脱敏落盘到 `workDir/debug`；
-- CLI `--version` / `config check` / `sites list` / `plan` / `publish` / 退出码。
+- CLI `--version` / `config check` / `sites list` / `plan` / `publish` / 退出码；
+- `make`：piece length 自动、`-p` 私有种子、参数校验；
+- `prepare`：MediaInfo 脱敏、`-nostdin` 截图、`none` 本地路径 / `lsky` 外链；
+- DSH `pt_*`：lossless JSON、无 `undefined`、passkey 不回显、`pt_submit` 默认 dry-run。
 
 ---
 
 ## 8. 路线图
 
-### P0（进行中）
+### P0（完成）
 
 - [x] 干净仓库骨架、MIT、`*.torrent` ignore
 - [x] 配置系统、secrets、XDG 路径、JSON Schema
@@ -354,8 +430,8 @@ npm run check     # 用 config.example.json 跑一次 config check
 - [x] `plan` / `publish` 单机闭环
 - [x] qBittorrent `skip_checking` 回种
 - [x] `limits` 强制：`.torrent` 大小 / 单种内容 / `private=1`
-- [ ] `make`（mktorrent）+ `prepare`（mediainfo + 截图 + 图床）
-- [ ] DSH 插件壳与 `pt_*` 工具
+- [x] `make`（mktorrent）+ `prepare`（mediainfo + 截图 + 图床）
+- [x] DSH 插件壳与 `pt_*` 工具
 - [ ] 中文 README 完善 + 英文版
 
 ### P1
@@ -364,7 +440,7 @@ npm run check     # 用 config.example.json 跑一次 config check
 - [ ] Transmission 下载器
 - [ ] relay 双机接力（rsync + 验活后删源）
 - [ ] `init` 交互式向导、`--json`、日志级别
-- [ ] DSH 展示元数据（locale/icon/detail）
+- [x] DSH 展示元数据（locale/icon/detail）
 
 ### P2
 

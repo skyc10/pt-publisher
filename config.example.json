@@ -5,7 +5,9 @@
   "workDir": "~/.local/share/pt-publisher",
   "secretsDir": "~/.config/pt-publisher/secrets",
   "defaults": {
-    "sites": ["my-site"],
+    "sites": [
+      "my-site"
+    ],
     "downloader": "default"
   },
   "sites": {
@@ -42,7 +44,8 @@
     "mediainfo": "mediainfo",
     "mktorrent": "mktorrent",
     "screenshots": 3,
-    "width": 1920
+    "width": 1920,
+    "maxScreenshotBytes": 2097152
   },
   "limits": {
     "minIntervalMs": 60000,
@@ -59,5 +62,10 @@
   },
   "logging": {
     "level": "info"
+  },
+  "make": {
+    "announce": "https://tracker.example.com/announce",
+    "pieceLength": 0,
+    "threads": 1
   }
 }
