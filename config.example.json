@@ -67,5 +67,14 @@
     "announce": "https://tracker.example.com/announce",
     "pieceLength": 0,
     "threads": 1
+  },
+  "integrations": {
+    "ptTools": {
+      "enabled": false,
+      "url": "https://pt-tools.example.com/mcp",
+      "tokenSecret": "pt_tools_token",
+      "defaultDownloaderId": 1,
+      "timeoutMs": 30000
+    }
   }
 }

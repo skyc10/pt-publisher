@@ -1,12 +1,16 @@
 #!/usr/bin/env node
 import { readFileSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
+import { basename } from 'node:path';
 import { configSummary, loadConfig } from '../core/config.js';
 import { PtError } from '../core/errors.js';
 import { createLogger } from '../core/logger.js';
 import { readJson, resolveWorkDir } from '../core/paths.js';
 import { redact } from '../core/redact.js';
 import { createDownloader } from '../downloaders/index.js';
+import { createPtToolsClient } from '../integrations/pt-tools.js';
+import { normalizeRecognition } from '../integrations/recognize.js';
+import { organizeAfterPublish } from '../app/organize.js';
 import { prepareRelease } from '../app/prepare.js';
 import { findLargestVideo } from '../media/mediainfo.js';
 import { runMktorrent } from '../media/mktorrent.js';
@@ -23,10 +27,13 @@ const HELP = `pt-publisher ${pkg.version}
   pt-publisher sites list [--config <file>] [--profile-dir <dir>] [--json]
   pt-publisher doctor [--config <file>] [--profile-dir <dir>] [--json]
   pt-publisher plan --site <id> --torrent <path> --meta <path> [--config <file>]
-  pt-publisher publish --site <id> --torrent <path> --meta <path> [--yes] [--no-seed] [--savepath <path>]
+  pt-publisher publish --site <id> --torrent <path> --meta <path> [--yes] [--no-seed] [--savepath <path>] [--organize]
   pt-publisher make --path <dir|file> --output <x.torrent> [--announce <url>] [--piece-length <18-25>]
-  pt-publisher prepare --video <file> [--out meta.json] [--meta base.json]
+  pt-publisher prepare --video <file> [--out meta.json] [--meta base.json] [--recognize]
   pt-publisher prepare --path <dir> [--out meta.json]
+  pt-publisher search <keyword> [--sites a,b] [--free-only] [--limit 20]
+  pt-publisher grab --site <site> --torrent-id <id> [--downloader-id <id>] [--save-path <dir>] [--yes]
+  pt-publisher organize --hash <hash> [--downloader-id <id>] [--tmdb-id <id>] [--media-type tv|movie] [--yes]
   pt-publisher --version
   pt-publisher --help
 
@@ -39,7 +46,7 @@ const HELP = `pt-publisher ${pkg.version}
 
 function parseArgs(argv) {
   const args = { _: [], profileDirs: [] };
-  const valueOptions = new Set(['config', 'site', 'torrent', 'meta', 'savepath', 'downloader', 'seed-timeout', 'idempotency-key', 'path', 'output', 'announce', 'piece-length', 'video', 'out']);
+  const valueOptions = new Set(['config', 'site', 'torrent', 'meta', 'savepath', 'downloader', 'seed-timeout', 'idempotency-key', 'path', 'output', 'announce', 'piece-length', 'video', 'out', 'sites', 'category', 'min-seeders', 'limit', 'torrent-id', 'torrent-url', 'hash', 'downloader-id', 'media-type', 'tmdb-id', 'library-id', 'save-path']);
   for (let index = 0; index < argv.length; index += 1) {
     const item = argv[index];
     if (item === '--json') args.json = true;
@@ -47,6 +54,9 @@ function parseArgs(argv) {
     else if (item === '--version' || item === '-v') args.version = true;
     else if (item === '--yes') args.yes = true;
     else if (item === '--no-seed') args.seed = false;
+    else if (item === '--free-only') args['free-only'] = true;
+    else if (item === '--recognize') args.recognize = true;
+    else if (item === '--organize') args.organize = true;
     else if (item === '--profile-dir') {
       const value = argv[index + 1];
       if (!value) throw new PtError('--profile-dir 需要一个目录', { exitCode: 2 });
@@ -302,6 +312,18 @@ async function publishCommand({ args, stdout, stderr, cwd, env }) {
     seedTimeoutMs,
     idempotencyKey: args["idempotency-key"],
   });
+  if (args.organize && out.ok) {
+    out.organize = await organizeAfterPublish({
+      config: result.config,
+      hash: out.seeding?.infoHash,
+      downloaderId: optionalInt(args['downloader-id'], '--downloader-id'),
+      mediaType: args['media-type'],
+      tmdbId: args['tmdb-id'],
+      libraryId: args['library-id'],
+      env,
+      logger,
+    });
+  }
   writeJson(stdout, out);
   return out.ok ? 0 : 1;
 }
@@ -339,6 +361,31 @@ async function prepareCommand({ args, stdout, stderr, cwd, env }) {
   if (!video) throw new PtError('缺少 --video <file>（或 --path <dir> 自动找最大视频）', { exitCode: 2 });
   const meta = args.meta ? await readMeta(args.meta) : {};
   const logger = makeLogger(result.config, stderr);
+  let recognize;
+  if (args.recognize) {
+    try {
+      const client = await createPtToolsClient({
+        config: result.config,
+        secretsDir: result.config.secretsDir,
+        env,
+        logger,
+      });
+      if (!client) {
+        stderr.write('警告：integrations.ptTools 未启用，--recognize 已跳过\n');
+      } else {
+        recognize = async ({ videoPath, meta: baseMeta }) => {
+          const recognized = await client.recognizeMedia({
+            title: baseMeta.title ?? basename(videoPath),
+            subtitle: baseMeta.subtitle,
+            imdbId: baseMeta.imdbId,
+          });
+          return normalizeRecognition(recognized);
+        };
+      }
+    } catch (err) {
+      stderr.write(`警告：pt-tools 不可用，--recognize 已跳过：${redact(err.message)}\n`);
+    }
+  }
   const out = await prepareRelease({
     videoPath: video,
     outPath: args.out,
@@ -346,8 +393,102 @@ async function prepareCommand({ args, stdout, stderr, cwd, env }) {
     config: result.config,
     env,
     logger,
+    recognize,
   });
   writeJson(stdout, out);
+  return 0;
+}
+
+function optionalInt(value, name) {
+  if (value === undefined || value === null || value === '') return undefined;
+  const number = Number(value);
+  if (!Number.isInteger(number) || number < 0) throw new PtError(`${name} 必须是非负整数`, { exitCode: 2 });
+  return number;
+}
+
+async function getPtTools(config, env, logger) {
+  const client = await createPtToolsClient({ config, secretsDir: config.secretsDir, env, logger });
+  if (!client) {
+    throw new PtError('integrations.ptTools 未启用或未配置（config.integrations.ptTools.enabled=true）', {
+      code: 'E_PTTOOLS',
+      exitCode: 2,
+    });
+  }
+  return client;
+}
+
+async function searchCommand({ args, stdout, stderr, cwd, env }) {
+  const keyword = args._[1];
+  if (!keyword) throw new PtError('缺少搜索关键词', { exitCode: 2 });
+  const result = await loadConfig({ file: args.config, cwd, env });
+  if (result.errors.length) {
+    for (const error of result.errors) stderr.write(`配置错误：${error}
+`);
+    return 2;
+  }
+  const logger = makeLogger(result.config, stderr);
+  const client = await getPtTools(result.config, env, logger);
+  const sites = args.sites ? String(args.sites).split(',').map((item) => item.trim()).filter(Boolean) : undefined;
+  const data = await client.searchTorrents({
+    keyword,
+    sites,
+    category: args.category,
+    freeOnly: args['free-only'] === true,
+    minSeeders: optionalInt(args['min-seeders'], '--min-seeders'),
+    limit: optionalInt(args.limit, '--limit') ?? 20,
+  });
+  writeJson(stdout, { ok: true, keyword, result: data });
+  return 0;
+}
+
+async function grabCommand({ args, stdout, stderr, cwd, env }) {
+  if (!args.site) throw new PtError('缺少 --site <site>', { exitCode: 2 });
+  if (!args['torrent-id'] && !args['torrent-url']) throw new PtError('缺少 --torrent-id 或 --torrent-url', { exitCode: 2 });
+  const result = await loadConfig({ file: args.config, cwd, env });
+  if (result.errors.length) {
+    for (const error of result.errors) stderr.write(`配置错误：${error}
+`);
+    return 2;
+  }
+  const logger = makeLogger(result.config, stderr);
+  const client = await getPtTools(result.config, env, logger);
+  const downloaderId = optionalInt(args['downloader-id'], '--downloader-id') ?? client.defaultDownloaderId;
+  const confirm = args.yes === true;
+  const data = await client.pushTorrent({
+    site: args.site,
+    torrentId: args['torrent-id'],
+    torrentUrl: args['torrent-url'],
+    downloaderId,
+    category: args.category,
+    savePath: args['save-path'],
+    confirm,
+  });
+  writeJson(stdout, { ok: true, confirm, result: data });
+  return 0;
+}
+
+async function organizeCommand({ args, stdout, stderr, cwd, env }) {
+  if (!args.hash) throw new PtError('缺少 --hash <hash>', { exitCode: 2 });
+  const result = await loadConfig({ file: args.config, cwd, env });
+  if (result.errors.length) {
+    for (const error of result.errors) stderr.write(`配置错误：${error}
+`);
+    return 2;
+  }
+  const logger = makeLogger(result.config, stderr);
+  const client = await getPtTools(result.config, env, logger);
+  const common = {
+    downloaderId: optionalInt(args['downloader-id'], '--downloader-id') ?? client.defaultDownloaderId,
+    hash: args.hash,
+    mediaType: args['media-type'],
+    tmdbId: args['tmdb-id'],
+    libraryId: args['library-id'],
+  };
+  const execute = args.yes === true;
+  const data = execute
+    ? await client.organizeMedia({ ...common, confirm: true })
+    : await client.previewMediaOrganize(common);
+  writeJson(stdout, { ok: true, mode: execute ? 'execute' : 'preview', result: data });
   return 0;
 }
 
@@ -384,6 +525,9 @@ export async function main(
     if (command === 'plan') return await planCommand({ args, stdout, stderr, cwd, env });
     if (command === 'publish') return await publishCommand({ args, stdout, stderr, cwd, env });
     if (command === 'make') return await makeCommand({ args, stdout, stderr, cwd, env });
+    if (command === 'search') return await searchCommand({ args, stdout, stderr, cwd, env });
+    if (command === 'grab') return await grabCommand({ args, stdout, stderr, cwd, env });
+    if (command === 'organize') return await organizeCommand({ args, stdout, stderr, cwd, env });
     if (command === 'prepare') return await prepareCommand({ args, stdout, stderr, cwd, env });
     throw new PtError(`未知命令：${args._.join(' ')}（用 --help 查看）`, { exitCode: 2 });
   } catch (err) {

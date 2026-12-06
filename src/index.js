@@ -12,3 +12,7 @@ export * from './media/mktorrent.js';
 export * from './media/mediainfo.js';
 export * from './imagehosts/lsky.js';
 export * from './plugin/tools.js';
+export * from './integrations/pt-tools.js';
+export * from './integrations/recognize.js';
+export * from './app/organize.js';
+export * from './version.js';

@@ -90,3 +90,17 @@ test('limits 非法值会报错', () => {
   badPrivate.limits.requirePrivate = 'yes';
   assert.ok(normalizeConfig(badPrivate).errors.some((item) => item.includes('requirePrivate')));
 });
+
+test('integrations.ptTools：未启用允许占位，启用时校验 url/token', () => {
+  const disabled = structuredClone(EXAMPLE);
+  disabled.integrations.ptTools.enabled = false;
+  assert.deepEqual(normalizeConfig(disabled).errors, []);
+
+  const missing = structuredClone(EXAMPLE);
+  missing.integrations.ptTools.enabled = true;
+  missing.integrations.ptTools.url = '';
+  missing.integrations.ptTools.tokenSecret = '';
+  const errors = normalizeConfig(missing).errors;
+  assert.ok(errors.some((item) => item.includes('ptTools.url')));
+  assert.ok(errors.some((item) => item.includes('ptTools.tokenSecret')));
+});

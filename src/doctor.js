@@ -7,6 +7,7 @@ import { expandHome } from './core/paths.js';
 import { redact } from './core/redact.js';
 import { readSecret } from './core/secrets.js';
 import { createDownloader } from './downloaders/index.js';
+import { createPtToolsClient } from './integrations/pt-tools.js';
 import { createSiteRegistry, siteContext } from './drivers/index.js';
 
 const execFileAsync = promisify(execFileCallback);
@@ -56,6 +57,9 @@ export async function checkSecrets(checks, { config, secretsDir, env = process.e
   }
   if (config.imageHost?.type === 'lsky') {
     items.push({ key: 'imagehost', label: '图床凭据', name: config.imageHost.secret });
+  }
+  if (config.integrations?.ptTools?.enabled) {
+    items.push({ key: 'pt-tools', label: 'pt-tools token', name: config.integrations.ptTools.tokenSecret });
   }
 
   if (!items.length) {
@@ -136,6 +140,20 @@ export async function checkDownloaders(checks, { config, secretsDir, env, reques
   }
 }
 
+/** pt-tools 启用时：initialize + get_downloader_stats，只读探活。 */
+export async function checkPtTools(checks, { config, secretsDir, env, request, logger }) {
+  const ptTools = config.integrations?.ptTools;
+  if (!ptTools?.enabled) return;
+  try {
+    const client = await createPtToolsClient({ config, secretsDir, env, request, logger });
+    await client.initialize();
+    await client.getDownloaderStats({ downloaderId: ptTools.defaultDownloaderId });
+    add(checks, 'pt-tools', 'pt-tools MCP', 'ok', 'initialize + get_downloader_stats OK');
+  } catch (err) {
+    add(checks, 'pt-tools', 'pt-tools MCP', 'fail', err.message);
+  }
+}
+
 /** 站点只调用 driver.probe：一个轻量只读 GET。 */
 export async function checkSites(checks, { config, profileDirs = [], secretsDir, env, request, logger }) {
   let registry;
@@ -192,6 +210,7 @@ export async function runDoctor({
     await checkBinaries(checks, { execFile, media: config.media });
     await checkDownloaders(checks, { config, secretsDir: config.secretsDir, env, request, logger });
     await checkSites(checks, { config, profileDirs, secretsDir: config.secretsDir, env, request, logger });
+    await checkPtTools(checks, { config, secretsDir: config.secretsDir, env, request, logger });
   }
 
   return {

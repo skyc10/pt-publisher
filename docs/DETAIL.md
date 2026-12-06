@@ -14,6 +14,9 @@
 | `pt_scan` | 检查大小/分片/private/limits/passkey 是否存在（不返回 passkey） |
 | `pt_ledger` | 本地台账 list / export / add / rm |
 | `pt_status` | 站点状态（目前 ReelCore 支持，返回精简字段） |
+| `pt_search` | pt-tools 搜索资源（只读） |
+| `pt_grab` | pt-tools 推送下载；默认预览 |
+| `pt_organize` | pt-tools 整理入库；默认预览 |
 
 ## 安全边界
 
@@ -21,7 +24,8 @@
 - 不回显 Cookie / API Key / passkey / qB 密码；
 - `pt_submit` 默认不提交，必须显式 `confirm: true`；
 - `.torrent` 不入库；错误页只写 `workDir/debug/` 且先脱敏；
-- `limits` 强制 `.torrent` 大小、单种内容、`private=1`。
+- `limits` 强制 `.torrent` 大小、单种内容、`private=1`；
+- pt-tools 桥接可选，未启用时零影响；token 只从 secrets 读，错误与日志经 `redact()`。
 
 ## 配置
 

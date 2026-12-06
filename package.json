@@ -23,7 +23,8 @@
     "./profiles/*": "./profiles/*",
     "./plugin": "./src/plugin/index.js",
     "./locale/*.json": "./locale/*.json",
-    "./icon": "./icon.svg"
+    "./icon": "./icon.svg",
+    "./integrations": "./src/integrations/pt-tools.js"
   },
   "files": [
     "bin",

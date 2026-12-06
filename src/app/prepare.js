@@ -2,8 +2,10 @@ import { stat } from 'node:fs/promises';
 import { basename, join } from 'node:path';
 import { PtError } from '../core/errors.js';
 import { atomicWrite, resolveWorkDir } from '../core/paths.js';
+import { redact } from '../core/redact.js';
 import { readSecret } from '../core/secrets.js';
 import { createImageHost } from '../imagehosts/lsky.js';
+import { mergeRecognition } from '../integrations/recognize.js';
 import { genMediaInfo, genScreenshots } from '../media/mediainfo.js';
 
 function slug(value) {
@@ -35,6 +37,7 @@ export async function prepareRelease({
   execFile,
   generateMediaInfo = genMediaInfo,
   generateScreenshots = genScreenshots,
+  recognize,
   imageHost,
   workDir,
 } = {}) {
@@ -95,8 +98,18 @@ export async function prepareRelease({
     });
   }
 
+  let recognition = {};
+  let recognitionWarning;
+  if (typeof recognize === 'function') {
+    try {
+      recognition = (await recognize({ videoPath, mediaInfo, meta })) ?? {};
+    } catch (err) {
+      recognitionWarning = redact(err.message);
+    }
+  }
+
   const preparedMeta = {
-    ...meta,
+    ...mergeRecognition(meta, recognition),
     mediaInfo,
     screenshots: screenshots.map((shot) => shot.url ?? shot.path),
   };
@@ -109,6 +122,8 @@ export async function prepareRelease({
     screenshots,
     metaPath: outPath,
     imageHost: type,
+    recognition,
+    recognitionWarning,
     meta: preparedMeta,
   };
 }

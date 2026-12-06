@@ -107,3 +107,35 @@ test('prepare + lsky 上传截图并写外链', async () => {
     assert.ok(out.meta.screenshots.every((item) => item.startsWith('https://img.example.com/')));
   });
 });
+
+test('prepare recognize 预填 meta，失败时优雅降级', async () => {
+  await withTempDir(async (dir) => {
+    const config = makeConfig(dir);
+    const video = await makeVideo(dir);
+    const out = await prepareRelease({
+      videoPath: video,
+      meta: { title: '原片名' },
+      config,
+      generateMediaInfo: async () => 'General\nComplete name : movie.mkv',
+      generateScreenshots: fakeScreenshots(),
+      recognize: async () => ({ tmdbId: 123, title: '中文名', originalTitle: 'English Title', year: 2024 }),
+    });
+    assert.equal(out.meta.tmdbId, 123);
+    assert.equal(out.meta.title, '原片名');
+    assert.equal(out.meta.originalTitle, 'English Title');
+
+    const degraded = await prepareRelease({
+      videoPath: video,
+      meta: { title: '原片名' },
+      config,
+      generateMediaInfo: async () => 'General\nComplete name : movie.mkv',
+      generateScreenshots: fakeScreenshots(),
+      recognize: async () => {
+        throw new Error('mcp down');
+      },
+    });
+    assert.equal(degraded.ok, true);
+    assert.match(degraded.recognitionWarning, /mcp down/);
+    assert.equal(degraded.meta.title, '原片名');
+  });
+});

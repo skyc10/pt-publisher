@@ -17,6 +17,7 @@ const TOP_LEVEL = new Set([
   'sites',
   'downloaders',
   'imageHost',
+  'integrations',
   'media',
   'make',
   'limits',
@@ -101,6 +102,11 @@ export function normalizeConfig(raw, { file } = {}) {
     sites: raw.sites ?? {},
     downloaders: raw.downloaders ?? {},
     imageHost: { type: 'none', ...(raw.imageHost ?? {}) },
+    integrations: (() => {
+      const rawIntegrations = isObject(raw.integrations) ? raw.integrations : {};
+      const rawPtTools = isObject(rawIntegrations.ptTools) ? rawIntegrations.ptTools : {};
+      return { ...rawIntegrations, ptTools: { enabled: false, timeoutMs: 30000, ...rawPtTools } };
+    })(),
     media: {
       ffmpeg: 'ffmpeg',
       ffprobe: 'ffprobe',
@@ -207,6 +213,29 @@ export function validateConfig(config, { errors = [], warnings = [] } = {}) {
     else {
       for (const id of config.defaults.sites) {
         if (!config.sites?.[id]) errors.push(`defaults.sites 指向不存在的站点：${id}`);
+      }
+    }
+  }
+
+  const integrations = config.integrations;
+  if (!isObject(integrations)) errors.push('integrations 必须是对象');
+  else if (integrations.ptTools !== undefined) {
+    const ptTools = integrations.ptTools;
+    if (!isObject(ptTools)) errors.push('integrations.ptTools 必须是对象');
+    else {
+      if (typeof ptTools.enabled !== 'boolean') errors.push('integrations.ptTools.enabled 必须是布尔值');
+      if (ptTools.enabled) {
+        if (!isHttpUrl(ptTools.url)) errors.push('integrations.ptTools.url 必须是 http(s) URL');
+        if (!isSafeName(ptTools.tokenSecret)) errors.push('integrations.ptTools.tokenSecret 必须是合法逻辑名');
+      } else {
+        if (ptTools.url && !isHttpUrl(ptTools.url)) errors.push('integrations.ptTools.url 必须是 http(s) URL');
+        if (ptTools.tokenSecret && !isSafeName(ptTools.tokenSecret)) errors.push('integrations.ptTools.tokenSecret 必须是合法逻辑名');
+      }
+      if (ptTools.timeoutMs !== undefined && (!Number.isInteger(ptTools.timeoutMs) || ptTools.timeoutMs < 1000 || ptTools.timeoutMs > 120000)) {
+        errors.push('integrations.ptTools.timeoutMs 必须是 1000–120000 的整数');
+      }
+      if (ptTools.defaultDownloaderId !== undefined && !Number.isInteger(ptTools.defaultDownloaderId)) {
+        errors.push('integrations.ptTools.defaultDownloaderId 必须是整数');
       }
     }
   }

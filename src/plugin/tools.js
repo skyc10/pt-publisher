@@ -1,4 +1,5 @@
 import { readFile } from 'node:fs/promises';
+import { basename } from 'node:path';
 import { planSite, publishSite } from '../app/site.js';
 import { prepareRelease } from '../app/prepare.js';
 import { loadConfig } from '../core/config.js';
@@ -10,6 +11,8 @@ import { checkTorrentPolicy, resolveLimits } from '../core/policy.js';
 import { redact } from '../core/redact.js';
 import { formatSize, parseSizeText, parseTorrentFile } from '../core/torrent.js';
 import { createDownloader } from '../downloaders/index.js';
+import { createPtToolsClient } from '../integrations/pt-tools.js';
+import { normalizeRecognition } from '../integrations/recognize.js';
 import { runDoctor } from '../doctor.js';
 import { createSiteRegistry, siteContext } from '../drivers/index.js';
 import { runMktorrent } from '../media/mktorrent.js';
@@ -81,6 +84,7 @@ function compactPublish(out) {
     seeding: out.seeding ?? null,
     ledger: out.ledger ?? null,
     policy: out.policy ? { ok: out.policy.ok, errors: out.policy.errors } : null,
+    organize: out.organize ?? null,
     warnings: out.plan?.warnings ?? [],
   };
 }
@@ -127,6 +131,19 @@ export function createTools({ defineTool, pluginConfig = {} } = {}) {
       });
     }
     return entry;
+  }
+
+  async function requirePtClient(config) {
+    const client = await createPtToolsClient({
+      config,
+      secretsDir: config.secretsDir,
+      env: process.env,
+      logger: silentLogger(),
+    });
+    if (!client) {
+      throw new PtError('integrations.ptTools 未启用或未配置', { code: 'E_PTTOOLS', exitCode: 2 });
+    }
+    return client;
   }
 
   const tools = [];
@@ -194,6 +211,11 @@ export function createTools({ defineTool, pluginConfig = {} } = {}) {
         seed: { type: 'boolean', description: '是否回种，默认 true。' },
         savepath: { type: 'string', description: '覆盖 qB savepath。' },
         idempotencyKey: { type: 'string', description: 'ReelCore 幂等键，可选。' },
+        organize: { type: 'boolean', description: '回种成功后触发 pt-tools organize_media，默认 false。' },
+        downloaderId: { type: 'integer', description: 'pt-tools downloader_id，可选。' },
+        mediaType: { type: 'string', description: 'tv / movie，可选。' },
+        tmdbId: { type: 'string', description: 'TMDB id，可选。' },
+        libraryId: { type: 'string', description: '媒体库 id，可选。' },
       },
       output,
       timeoutMs: 3_600_000,
@@ -242,6 +264,36 @@ export function createTools({ defineTool, pluginConfig = {} } = {}) {
           savepath: args.savepath,
           idempotencyKey: args.idempotencyKey,
         });
+        if (args.organize && published.ok) {
+          try {
+            const client = await createPtToolsClient({
+              config: result.config,
+              secretsDir: result.config.secretsDir,
+              env: process.env,
+              logger: silentLogger(),
+            });
+            const hash = published.seeding?.infoHash;
+            if (!client) {
+              published.organize = { ok: false, skipped: true, error: 'integrations.ptTools 未启用' };
+            } else if (!hash) {
+              published.organize = { ok: false, skipped: true, error: '没有可整理的 infoHash' };
+            } else {
+              published.organize = {
+                ok: true,
+                result: await client.organizeMedia({
+                  downloaderId: args.downloaderId ?? client.defaultDownloaderId,
+                  hash,
+                  mediaType: args.mediaType,
+                  tmdbId: args.tmdbId,
+                  libraryId: args.libraryId,
+                  confirm: true,
+                }),
+              };
+            }
+          } catch (err) {
+            published.organize = { ok: false, error: redact(err.message) };
+          }
+        }
         return compactPublish(published);
       },
     }),
@@ -282,12 +334,39 @@ export function createTools({ defineTool, pluginConfig = {} } = {}) {
         video: { type: 'string', required: true, description: '视频文件路径' },
         out: { type: 'string', description: '写入 meta.json 的路径，可选' },
         meta: { type: 'object', additionalProperties: true, description: '基础 meta，可选' },
+        recognize: { type: 'boolean', description: '调用 pt-tools recognize_media 预填 meta，默认 false。' },
       },
       output,
       timeoutMs: 1_800_000,
       isConcurrencySafe: () => true,
       async execute(args) {
         const result = await loadRuntime();
+        let recognize;
+        let recognitionWarning;
+        if (args.recognize) {
+          try {
+            const client = await createPtToolsClient({
+              config: result.config,
+              secretsDir: result.config.secretsDir,
+              env: process.env,
+              logger: silentLogger(),
+            });
+            if (!client) {
+              recognitionWarning = 'integrations.ptTools 未启用，已跳过 recognize';
+            } else {
+              recognize = async ({ videoPath, meta: baseMeta }) => {
+                const recognized = await client.recognizeMedia({
+                  title: baseMeta.title ?? basename(videoPath),
+                  subtitle: baseMeta.subtitle,
+                  imdbId: baseMeta.imdbId,
+                });
+                return normalizeRecognition(recognized);
+              };
+            }
+          } catch (err) {
+            recognitionWarning = `pt-tools 不可用：${redact(err.message)}`;
+          }
+        }
         const prepared = await prepareRelease({
           videoPath: args.video,
           outPath: args.out,
@@ -295,6 +374,7 @@ export function createTools({ defineTool, pluginConfig = {} } = {}) {
           config: result.config,
           env: process.env,
           logger: silentLogger(),
+          recognize,
         });
         const lines = String(prepared.mediaInfo).split('\n');
         return {
@@ -310,6 +390,8 @@ export function createTools({ defineTool, pluginConfig = {} } = {}) {
             local: shot.local ?? false,
           })),
           metaPath: prepared.metaPath ?? null,
+          recognition: prepared.recognition ?? null,
+          recognitionWarning: prepared.recognitionWarning ?? recognitionWarning ?? null,
         };
       },
     }),
@@ -350,6 +432,108 @@ export function createTools({ defineTool, pluginConfig = {} } = {}) {
           passkeyPresent,
           policy: { ok: policy.ok, errors: policy.errors },
         };
+      },
+    }),
+  );
+
+  tools.push(
+    defineJsonTool(defineTool, {
+      name: 'pt_search',
+      description: '通过 pt-tools 搜索资源（只读）。',
+      parameters: {
+        keyword: { type: 'string', required: true, description: '搜索关键词' },
+        sites: { type: 'string', description: '逗号分隔站点，可选' },
+        category: { type: 'string', description: '分类，可选' },
+        freeOnly: { type: 'boolean', description: '只看免费种' },
+        minSeeders: { type: 'integer', description: '最小做种数' },
+        limit: { type: 'integer', description: '返回条数上限，默认 20' },
+      },
+      output,
+      timeoutMs: 60_000,
+      isConcurrencySafe: () => true,
+      async execute(args) {
+        const result = await loadRuntime();
+        const client = await requirePtClient(result.config);
+        const data = await client.searchTorrents({
+          keyword: args.keyword,
+          sites: args.sites ? String(args.sites).split(',').map((item) => item.trim()).filter(Boolean) : undefined,
+          category: args.category,
+          freeOnly: args.freeOnly === true,
+          minSeeders: args.minSeeders,
+          limit: args.limit ?? 20,
+        });
+        return { ok: true, keyword: args.keyword, result: data };
+      },
+    }),
+  );
+
+  tools.push(
+    defineJsonTool(defineTool, {
+      name: 'pt_grab',
+      description: '通过 pt-tools 推送下载；confirm=false 只预览，confirm=true 才执行。',
+      parameters: {
+        site: { type: 'string', description: '站点标识' },
+        torrentId: { type: 'string', description: '站内种子 id' },
+        torrentUrl: { type: 'string', description: '种子 URL（与 torrentId 二选一）' },
+        downloaderId: { type: 'integer', description: 'pt-tools downloader_id' },
+        category: { type: 'string', description: '下载分类' },
+        savePath: { type: 'string', description: '保存路径' },
+        confirm: { type: 'boolean', description: '必须显式 true 才执行' },
+      },
+      output,
+      timeoutMs: 120_000,
+      isConcurrencySafe: () => false,
+      async execute(args) {
+        if (!args.torrentId && !args.torrentUrl) {
+          throw new PtError('pt_grab 需要 torrentId 或 torrentUrl', { code: 'E_INPUT', exitCode: 2 });
+        }
+        const result = await loadRuntime();
+        const client = await requirePtClient(result.config);
+        const confirm = args.confirm === true;
+        const data = await client.pushTorrent({
+          site: args.site,
+          torrentId: args.torrentId,
+          torrentUrl: args.torrentUrl,
+          downloaderId: args.downloaderId ?? client.defaultDownloaderId,
+          category: args.category,
+          savePath: args.savePath,
+          confirm,
+        });
+        return { ok: true, confirm, result: data };
+      },
+    }),
+  );
+
+  tools.push(
+    defineJsonTool(defineTool, {
+      name: 'pt_organize',
+      description: '通过 pt-tools 整理入库；confirm=false 调 preview，confirm=true 调 organize。',
+      parameters: {
+        hash: { type: 'string', required: true, description: '种子 hash' },
+        downloaderId: { type: 'integer', description: 'pt-tools downloader_id' },
+        tmdbId: { type: 'string', description: 'TMDB id' },
+        mediaType: { type: 'string', description: 'tv / movie' },
+        libraryId: { type: 'string', description: '媒体库 id' },
+        confirm: { type: 'boolean', description: '必须显式 true 才执行' },
+      },
+      output,
+      timeoutMs: 300_000,
+      isConcurrencySafe: () => false,
+      async execute(args) {
+        const result = await loadRuntime();
+        const client = await requirePtClient(result.config);
+        const common = {
+          downloaderId: args.downloaderId ?? client.defaultDownloaderId,
+          hash: args.hash,
+          mediaType: args.mediaType,
+          tmdbId: args.tmdbId,
+          libraryId: args.libraryId,
+        };
+        const execute = args.confirm === true;
+        const data = execute
+          ? await client.organizeMedia({ ...common, confirm: true })
+          : await client.previewMediaOrganize(common);
+        return { ok: true, mode: execute ? 'execute' : 'preview', result: data };
       },
     }),
   );

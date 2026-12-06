@@ -122,8 +122,9 @@ pt-publisher doctor --json
 | 工具链 | `mktorrent -h`、`ffmpeg -version`、`ffprobe -version`、`mediainfo --Version` | 未安装 |
 | qB | 登录 + `GET /api/v2/app/version` | 401 / 隧道 / Host 头 |
 | 站点 | driver `probe()`：一个轻量只读 GET | Cookie 过期 / API Key 无 read scope |
+| pt-tools（可选） | `initialize` + `get_downloader_stats` | MCP 不可达 / token 无效 |
 
-`doctor` 不会加种、不会发种、不会输出 Cookie / API Key / passkey / qB 密码；所有 detail 都先过 `redact()`。
+`doctor` 不会加种、不会发种、不会输出 Cookie / API Key / passkey / qB 密码 / pt-tools token；所有 detail 都先过 `redact()`。
 
 ### 2.5 plan / publish：单机闭环
 
@@ -205,10 +206,52 @@ pt-publisher prepare --path /data/media/Test.Release --out ./meta.json
 | `pt_scan` | 大小/分片/private/limits/passkey 检查 |
 | `pt_ledger` | 台账 list / export / add / rm |
 | `pt_status` | 站点状态（目前 ReelCore） |
+| `pt_search` | pt-tools 搜索资源（只读） |
+| `pt_grab` | pt-tools 推送下载；`confirm=false` 预览 |
+| `pt_organize` | pt-tools 整理入库；`confirm=false` 预览 |
 
 - 配置默认读 `~/.config/pt-publisher/config.json`；也可在插件行 `config.configPath` 指定。
 - 所有工具返回 lossless JSON（无 `undefined` 键）、统一过 `redact()`，且只返回摘要/预览，不灌完整 MediaInfo。
 - 插件展示元数据在 `locale/{zh,en}.json`，图标 `icon.svg`，详情 `docs/DETAIL.md`。
+
+### 2.8 接入 pt-tools：找资源 → 下载 → 整理 → 发种
+
+`integrations.ptTools` 是**可选**桥接；未启用时所有单机命令与 `doctor` 零影响。
+
+```json
+"integrations": {
+  "ptTools": {
+    "enabled": true,
+    "url": "https://pt-tools.example.com/mcp",
+    "tokenSecret": "pt_tools_token",
+    "defaultDownloaderId": 1,
+    "timeoutMs": 30000
+  }
+}
+```
+
+token 放 `secretsDir/pt_tools_token`，或 `export PT_SECRET_PT_TOOLS_TOKEN=...`。
+
+```bash
+# 找资源（只读）
+pt-publisher search "Frieren" --sites cola,baozi --free-only --limit 20
+
+# 推下载：默认 confirm=false，只预览；--yes 才真正推送
+pt-publisher grab --site cola --torrent-id 12345 --downloader-id 1
+pt-publisher grab --site cola --torrent-id 12345 --downloader-id 1 --yes
+
+# 整理：默认 preview；--yes 才 organize_media
+pt-publisher organize --hash <hash> --downloader-id 1 --tmdb-id 12345 --media-type tv
+pt-publisher organize --hash <hash> --downloader-id 1 --tmdb-id 12345 --media-type tv --yes
+
+# 发种前识别：自动预填 tmdb_id / 中英文名 / 年份 / 季集 / 分辨率 / 编码 / 制作组
+pt-publisher prepare --video /data/media/.../movie.mkv --out meta.json --recognize
+
+# 发布回种成功后整理入库（失败不覆盖发布成功状态）
+pt-publisher publish --site cola --torrent x.torrent --meta meta.json --yes --organize
+```
+
+`doctor` 在 `ptTools.enabled=true` 时额外执行一次 `initialize` + `get_downloader_stats` 只读探活；token 只从 secrets 读，输出与日志均经 `redact()`，不会回显 Bearer Token。
 
 ---
 
@@ -243,6 +286,15 @@ pt-publisher prepare --path /data/media/Test.Release --out ./meta.json
     }
   },
   "imageHost": { "type": "none" },
+  "integrations": {
+    "ptTools": {
+      "enabled": false,
+      "url": "https://pt-tools.example.com/mcp",
+      "tokenSecret": "pt_tools_token",
+      "defaultDownloaderId": 1,
+      "timeoutMs": 30000
+    }
+  },
   "media": {
     "ffmpeg": "ffmpeg",
     "ffprobe": "ffprobe",
@@ -281,6 +333,11 @@ pt-publisher prepare --path /data/media/Test.Release --out ./meta.json
 | `sites.<id>.auth` | `cookie` / `api-key` / `none`，`secret` 是逻辑名 |
 | `downloaders.<id>.savepath` | qB 的保存路径（qB 容器内路径） |
 | `imageHost.type` | `none`（默认，本地截图）或 `lsky`（上传外链） |
+| `integrations.ptTools.enabled` | 是否启用 pt-tools MCP 桥接，默认 `false` |
+| `integrations.ptTools.url` | pt-tools MCP Streamable HTTP 地址 |
+| `integrations.ptTools.tokenSecret` | Bearer token 的逻辑名（文件或 `PT_SECRET_*`） |
+| `integrations.ptTools.defaultDownloaderId` | 默认 pt-tools downloader_id |
+| `integrations.ptTools.timeoutMs` | MCP 请求超时，默认 30000 |
 | `media.maxScreenshotBytes` | 单张截图上限，默认 2 MB |
 | `make.announce` | mktorrent 的占位 announce |
 | `make.pieceLength` | 0 = 自动（18–25）；也可手动指定 |
@@ -371,6 +428,7 @@ src/
   downloaders/             # qBittorrent 客户端与下载器工厂
   media/                   # mktorrent 制种、MediaInfo 脱敏、ffmpeg 截图
   imagehosts/              # lsky 图床
+  integrations/            # pt-tools MCP client + recognize 映射
   app/                     # site.js（plan/publish）、prepare.js（素材）
   doctor.js                # 轻量只读自检
   plugin/                  # DSH 插件壳 + pt_* 工具
@@ -414,7 +472,8 @@ npm run check     # 用 config.example.json 跑一次 config check
 - CLI `--version` / `config check` / `sites list` / `plan` / `publish` / 退出码；
 - `make`：piece length 自动、`-p` 私有种子、参数校验；
 - `prepare`：MediaInfo 脱敏、`-nostdin` 截图、`none` 本地路径 / `lsky` 外链；
-- DSH `pt_*`：lossless JSON、无 `undefined`、passkey 不回显、`pt_submit` 默认 dry-run。
+- DSH `pt_*`：lossless JSON、无 `undefined`、passkey 不回显、`pt_submit` 默认 dry-run；
+- pt-tools MCP：JSON/SSE、session 复用、token 脱敏、search/grab/organize 预览与执行、prepare --recognize、doctor 只读探活。
 
 ---
 
@@ -433,6 +492,14 @@ npm run check     # 用 config.example.json 跑一次 config check
 - [x] `make`（mktorrent）+ `prepare`（mediainfo + 截图 + 图床）
 - [x] DSH 插件壳与 `pt_*` 工具
 - [ ] 中文 README 完善 + 英文版
+
+### P1.1（完成）
+
+- [x] `integrations.ptTools` 可选 MCP 桥接（JSON/SSE、session、token 脱敏）
+- [x] CLI `search` / `grab` / `organize`
+- [x] `prepare --recognize` / `publish --organize`
+- [x] `doctor` pt-tools 只读探活
+- [x] DSH `pt_search` / `pt_grab` / `pt_organize`
 
 ### P1
 

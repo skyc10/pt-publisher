@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { createTools, toJson } from '../src/plugin/tools.js';
+import { startMcpServer } from '../test-support/mcp-server.js';
 import { makeTorrent } from '../test-support/torrent.js';
 import { withTempDir } from '../test-support/tmp.js';
 
@@ -19,7 +20,7 @@ function assertNoUndefined(value, path = 'root') {
   }
 }
 
-async function writeConfig(dir, limits) {
+async function writeConfig(dir, limits, ptToolsUrl) {
   const file = join(dir, 'config.json');
   await writeFile(
     file,
@@ -44,6 +45,19 @@ async function writeConfig(dir, limits) {
       },
       limits,
       make: { announce: 'https://tracker.example.com/announce', pieceLength: 0, threads: 1 },
+      ...(ptToolsUrl
+        ? {
+            integrations: {
+              ptTools: {
+                enabled: true,
+                url: ptToolsUrl,
+                tokenSecret: 'pt_tools_token',
+                defaultDownloaderId: 1,
+                timeoutMs: 2000,
+              },
+            },
+          }
+        : {}),
     }),
   );
   return file;
@@ -101,4 +115,43 @@ test('pt_plan / pt_submit 默认 dry-run，且返回 lossless JSON', async () =>
     assert.equal(submitResult.dryRun, true);
     assertNoUndefined(submitResult);
   });
+});
+
+test('pt_search / pt_grab / pt_organize 默认预览且不泄密', async () => {
+  const server = await startMcpServer({ mode: 'sse', token: 'secret-token' });
+  const previous = process.env.PT_SECRET_PT_TOOLS_TOKEN;
+  process.env.PT_SECRET_PT_TOOLS_TOKEN = 'secret-token';
+  try {
+    await withTempDir(async (dir) => {
+      const configPath = await writeConfig(
+        dir,
+        { maxTorrentBytes: 1024 * 1024, maxContentBytes: 5000, requirePrivate: true },
+        server.url,
+      );
+      const tools = createTools({ defineTool: (options) => options, pluginConfig: { configPath } });
+      const search = tools.find((tool) => tool.name === 'pt_search');
+      const grab = tools.find((tool) => tool.name === 'pt_grab');
+      const organize = tools.find((tool) => tool.name === 'pt_organize');
+
+      const searchResult = await search.execute({ keyword: 'Test' }, {});
+      assert.equal(searchResult.ok, true);
+      assert.equal(searchResult.result[0].title, 'Test.Show.2024');
+      assertNoUndefined(searchResult);
+
+      const grabResult = await grab.execute({ site: 'mock', torrentId: '1' }, {});
+      assert.equal(grabResult.confirm, false);
+      assertNoUndefined(grabResult);
+
+      const organizeResult = await organize.execute({ hash: 'abc' }, {});
+      assert.equal(organizeResult.mode, 'preview');
+      assertNoUndefined(organizeResult);
+
+      const serialized = JSON.stringify([searchResult, grabResult, organizeResult]);
+      assert.ok(!serialized.includes('secret-token'));
+    });
+  } finally {
+    if (previous === undefined) delete process.env.PT_SECRET_PT_TOOLS_TOKEN;
+    else process.env.PT_SECRET_PT_TOOLS_TOKEN = previous;
+    await server.close();
+  }
 });
